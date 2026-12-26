@@ -1,0 +1,455 @@
+// Gundam SEED + SEED C.E.73 STARGAZER — 62 SD Units Registry
+// Strictly 3 main weapons per unit: [1] Primary, [2] Melee, [3] Special Heavy/System (builtin3)
+
+const FACTION_STYLE = {
+  ea:   { accent: '#60a5fa', titleColor: '#bfdbfe', facLabel: 'EARTH ALLIANCE · 地球聯合軍' },
+  zaft: { accent: '#f87171', titleColor: '#fecaca', facLabel: 'Z.A.F.T. · 札夫特軍' },
+  orb:  { accent: '#fbbf24', titleColor: '#fde68a', facLabel: 'THREE SHIPS ALLIANCE · 三艦同盟（歐普）' },
+};
+
+const TIER_BASE = {
+  S: { ap: 1620, speed: 1.42, boost: 175, regen: 1.55, dashCd: 0.62, armorPct: 15, meleeMult: 1.38 },
+  A: { ap: 1340, speed: 1.24, boost: 145, regen: 1.30, dashCd: 0.78, armorPct: 10, meleeMult: 1.25 },
+  B: { ap: 1120, speed: 1.13, boost: 122, regen: 1.15, dashCd: 0.88, armorPct: 6,  meleeMult: 1.12 },
+  C: { ap: 930,  speed: 1.03, boost: 105, regen: 1.02, dashCd: 1.00, armorPct: 2,  meleeMult: 1.00 },
+};
+
+const BEAM_PINK = { length: 108, range: 740, speed: 1340, width: 1.15, color: [1.0, 0.24, 0.58] };
+const BEAM_GREEN = { length: 108, range: 740, speed: 1340, width: 1.15, color: [0.22, 1.0, 0.52] };
+const BEAM_CYAN = { length: 106, range: 740, speed: 1340, width: 1.10, color: [0.22, 0.90, 1.0] };
+const BEAM_GOLD = { length: 112, range: 760, speed: 1360, width: 1.20, color: [1.0, 0.85, 0.25] };
+const BEAM_PISTOL = { length: 74, range: 560, speed: 1260, width: 0.90, color: [1.0, 0.28, 0.62] };
+const BEAM_SPRAY = { length: 34, range: 430, speed: 1180, width: 1.05, color: [1.0, 0.28, 0.62], spray: true };
+
+function mkUnit({
+  id, faction, tier, nameZh, nameEn, role, desc, portraitKey,
+  ap, speed, boost, armorPct, meleeMult,
+  rifleLabel, baseAmmo, baseDmg, baseFireCd, beam, twinPrimary, explosivePrimary, railgunPrimary, shotgunPellets,
+  primaryBurst, primaryBurstInterval,
+  boomerangPrimary, boomerangCount, boomerangMesh, boomerangSlowPct, boomerangSlowDur,
+  meleeLabel, meleeColor, meleeStyle = 'saber',
+  w2,
+  w3,
+  w3TransformModel,
+  isNonHumanoid = false,
+  hangarScale,
+  hangarZoom,
+}) {
+  const fs = FACTION_STYLE[faction];
+  const tb = TIER_BASE[tier];
+  const mkSlotObj = (w) => ({
+    weapon: w.weapon,
+    name: w.name,
+    short: w.short || w.name,
+    ammo: w.ammo,
+    dmg: w.dmg,
+    cd: w.cd,
+    ...(w.twin ? { twin: true } : {}),
+    ...(w.count ? { count: w.count } : {}),
+    ...(w.burst ? { burst: w.burst } : {}),
+    ...(w.burstInterval ? { burstInterval: w.burstInterval } : {}),
+    ...(w.speed ? { speed: w.speed } : {}),
+    ...(w.lat ? { lat: w.lat } : {}),
+    ...(w.zOff ? { zOff: w.zOff } : {}),
+    ...(w.mesh ? { mesh: w.mesh } : {}),
+    ...(w.slowPct ? { slowPct: w.slowPct } : {}),
+    ...(w.slowDur ? { slowDur: w.slowDur } : {}),
+    ...(w.beamColor ? { beamColor: w.beamColor } : {}),
+    ...(w.seedCannon ? { seedCannon: true } : {}),
+    ...(w.greenCannon ? { greenCannon: true } : {}),
+    ...(w.homingBeam ? { homingBeam: true } : {}),
+    ...(w.anchor ? { anchor: true } : {}),
+    ...(w.duration ? { duration: w.duration } : {}),
+    ...(w.beamWidth ? { beamWidth: w.beamWidth } : {}),
+    ...(w.beamLength ? { beamLength: w.beamLength } : {}),
+    ...(w.railgun ? { railgun: true } : {}),
+    labelKey: '', // resolved directly via unit.builtin*.short
+  });
+  const w2Obj = w2 ? mkSlotObj(w2) : null;
+  const resolvedMeleeLabel = w2Obj ? w2Obj.name : meleeLabel;
+  const isBeamMelee = w2Obj
+    ? false
+    : (/光束|斬艦|對艦/.test(resolvedMeleeLabel) || ((/巴庫|拉寇/.test(nameZh)) && /獠牙|爪/.test(resolvedMeleeLabel)));
+  const resolvedMeleeColor = isBeamMelee ? (meleeColor || [1.0, 0.36, 0.64]) : [0.78, 0.82, 0.86];
+  const w3Obj = mkSlotObj(w3);
+  return {
+    id,
+    code: id,
+    faction,
+    tier,
+    nameZh,
+    nameEn,
+    unitName: `${id} // ${nameZh}`,
+    role: role || `${tier} 級機體 · ${nameEn}`,
+    desc: desc || `${nameZh}（${nameEn}）。配置 3 種原廠武裝：${rifleLabel}／${resolvedMeleeLabel}／${w3Obj.name}。`,
+    titleColor: fs.titleColor,
+    accent: fs.accent,
+    facLabel: fs.facLabel,
+    portraitKey: portraitKey || id,
+    hasSpecialWeapons: false,
+    noSubWeapon: true,
+    baseAp: ap ?? tb.ap,
+    speed: speed ?? tb.speed,
+    boost: boost ?? tb.boost,
+    regen: tb.regen,
+    dashCd: tb.dashCd,
+    armorPct: armorPct ?? tb.armorPct,
+    meleeMult: meleeMult ?? tb.meleeMult,
+    rifleLabel,
+    baseAmmo,
+    baseDmg,
+    baseFireCd,
+    ...(beam ? { beam } : {}),
+    ...(twinPrimary ? { twinPrimary: true } : {}),
+    ...(explosivePrimary ? { explosivePrimary: true } : {}),
+    ...(railgunPrimary ? { railgunPrimary: true } : {}),
+    ...(shotgunPellets ? { shotgunPellets } : {}),
+    ...(primaryBurst ? { primaryBurst, primaryBurstInterval: primaryBurstInterval || 0.08 } : {}),
+    ...(boomerangPrimary ? { boomerangPrimary: true, boomerangCount: boomerangCount || 2, boomerangMesh: boomerangMesh || '1313', boomerangSlowPct: boomerangSlowPct ?? 0.25, boomerangSlowDur: boomerangSlowDur ?? 3.0 } : {}),
+    meleeLabel: resolvedMeleeLabel,
+    meleeColor: resolvedMeleeColor,
+    meleeStyle,
+    isBeamMelee,
+    ...(w2Obj ? { builtin2: w2Obj } : {}),
+    builtin3: w3Obj,
+    ...(w3TransformModel ? { w3TransformModel } : {}),
+    isNonHumanoid,
+    ...(hangarScale ? { hangarScale } : {}),
+    ...(hangarZoom ? { hangarZoom } : {}),
+  };
+}
+
+export const SD_UNIT_LIST = [
+  // ======================== 地球聯合軍（聯合 · EA · 13 台） ========================
+  mkUnit({
+    id: 'O15110', faction: 'ea', tier: 'S', nameZh: '完美攻擊鋼彈', nameEn: 'PERFECT STRIKE GUNDAM',
+    rifleLabel: '光束迴力鏢（追蹤・緩速）', baseAmmo: 6, baseDmg: 155, baseFireCd: 0.80,
+    boomerangPrimary: true, boomerangCount: 2, boomerangMesh: '1313', boomerangSlowPct: 0.25, boomerangSlowDur: 3.0,
+    meleeLabel: '斬艦刀三連斬', meleeColor: [0.35, 0.92, 1.0], meleeMult: 1.50,
+    w3: { weapon: 'asr', name: '320mm 阿格尼超高衝擊砲', short: '阿格尼砲', ammo: 2, dmg: 480, cd: 6.5, speed: 1080, seedCannon: true, beamWidth: 2.4, beamLength: 210 },
+  }),
+  mkUnit({
+    id: 'O15003', faction: 'ea', tier: 'A', nameZh: '攻擊鋼彈', nameEn: 'STRIKE GUNDAM',
+    rifleLabel: '高能光束步槍', baseAmmo: 12, baseDmg: 225, baseFireCd: 0.68, beam: BEAM_PINK,
+    meleeLabel: '破甲者匕首連斬', meleeColor: [0.82, 0.90, 1.0], meleeStyle: 'knife',
+    w3: { weapon: 'vulcan', name: '75mm 頭部火神砲', short: '頭部火神砲', ammo: 8, dmg: 52, cd: 4.0, burst: 6, speed: 640 },
+  }),
+  mkUnit({
+    id: 'O15011', faction: 'ea', tier: 'A', nameZh: '翔翼型攻擊鋼彈', nameEn: 'AILE STRIKE',
+    speed: 1.32, boost: 155,
+    rifleLabel: '高能光束步槍', baseAmmo: 12, baseDmg: 240, baseFireCd: 0.62, beam: BEAM_PINK,
+    meleeLabel: '光束軍刀三連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'vulcan', name: '75mm 頭部火神砲', short: '頭部火神砲', ammo: 8, dmg: 52, cd: 4.0, burst: 6, speed: 640 },
+  }),
+  mkUnit({
+    id: 'O15013', faction: 'ea', tier: 'A', nameZh: '巨劍型攻擊鋼彈', nameEn: 'SWORD STRIKE',
+    rifleLabel: '光束迴力鏢（追蹤・緩速）', baseAmmo: 6, baseDmg: 135, baseFireCd: 0.85,
+    boomerangPrimary: true, boomerangCount: 2, boomerangMesh: '1313', boomerangSlowPct: 0.25, boomerangSlowDur: 3.0,
+    meleeLabel: '施維特格維爾斬艦刀', meleeColor: [0.30, 0.95, 1.0], meleeMult: 1.58,
+    w3: { weapon: 'whip', name: '火箭錨（潘瑟鐵爪）', short: '火箭錨', ammo: 99, dmg: 170, cd: 4.5, anchor: true },
+  }),
+  mkUnit({
+    id: 'O15001', faction: 'ea', tier: 'A', nameZh: '巨砲型攻擊鋼彈', nameEn: 'LAUNCHER STRIKE',
+    rifleLabel: '350mm 連裝機砲', baseAmmo: 44, baseDmg: 52, baseFireCd: 0.14,
+    w2: { weapon: 'missile', name: '肩部 6 連裝導彈', short: '6連導彈', ammo: 4, dmg: 145, cd: 5.2, count: 6 },
+    w3: { weapon: 'asr', name: '320mm 阿格尼超高衝擊砲', short: '阿格尼砲', ammo: 2, dmg: 460, cd: 6.5, speed: 1060, seedCannon: true, beamWidth: 2.4, beamLength: 210 },
+  }),
+  mkUnit({
+    id: 'O15016', faction: 'ea', tier: 'A', nameZh: '瘟神鋼彈', nameEn: 'CALAMITY GUNDAM',
+    portraitKey: 'O15015',
+    ap: 1420, armorPct: 12,
+    rifleLabel: '115mm 二連裝衝角砲（3連射）', baseAmmo: 10, baseDmg: 42, baseFireCd: 0.62, twinPrimary: true, primaryBurst: 3, primaryBurstInterval: 0.08,
+    w2: { weapon: 'bazooka', name: '337mm 電漿脫殼式火箭砲', short: '電漿火箭砲', ammo: 4, dmg: 340, cd: 5.4 },
+    w3: { weapon: 'asr', name: '125mm 二連裝高能量長射程光束砲', short: '雙高能光束砲', ammo: 2, dmg: 250, cd: 6.6, twin: true, speed: 1080, greenCannon: true, beamColor: [0.24, 1.0, 0.50], beamWidth: 1.72, beamLength: 215 },
+  }),
+  mkUnit({
+    id: 'O15022', faction: 'ea', tier: 'A', nameZh: '侵略鋼彈', nameEn: 'RAIDER GUNDAM',
+    speed: 1.30,
+    rifleLabel: '100mm 雙聯裝機砲', baseAmmo: 42, baseDmg: 32, baseFireCd: 0.13, twinPrimary: true,
+    meleeLabel: '碎球鎚三連重擊', meleeColor: [1.0, 0.56, 0.20], meleeStyle: 'fist',
+    w3: { weapon: 'asr', name: '口部超高能光束砲', short: '口部能量砲', ammo: 2, dmg: 430, cd: 6.2, speed: 1020, seedCannon: true, beamWidth: 2.3, beamLength: 200 },
+  }),
+  mkUnit({
+    id: 'O15029', faction: 'ea', tier: 'A', nameZh: '禁斷鋼彈', nameEn: 'FORBIDDEN GUNDAM',
+    ap: 1390, armorPct: 13,
+    rifleLabel: '88mm 雙聯裝磁軌砲', baseAmmo: 6, baseDmg: 145, baseFireCd: 0.62, railgunPrimary: true, twinPrimary: true,
+    meleeLabel: '重鐮斬擊三連斬', meleeColor: [1.0, 0.28, 0.32], meleeMult: 1.42,
+    w3: { weapon: 'asr', name: '誘導電漿光束砲', short: '誘導電漿砲', ammo: 2, dmg: 440, cd: 6.5, speed: 980, homingBeam: true, beamColor: [1.0, 0.14, 0.22], beamWidth: 2.15, beamLength: 220 },
+  }),
+  mkUnit({
+    id: 'O15077', faction: 'ea', tier: 'A', nameZh: '漆黑攻擊鋼彈', nameEn: 'STRIKE NOIR GUNDAM',
+    portraitKey: 'O15053',
+    speed: 1.32, boost: 155,
+    rifleLabel: '雙管光束手槍', baseAmmo: 16, baseDmg: 105, baseFireCd: 0.34, beam: BEAM_SPRAY, twinPrimary: true,
+    meleeLabel: '斬艦刀二刀流', meleeColor: [0.85, 0.38, 1.0], meleeMult: 1.45,
+    w3: { weapon: 'asr', name: '雙連裝線性磁軌砲', short: '雙線性砲', ammo: 3, dmg: 185, cd: 6.0, twin: true, speed: 1120, railgun: true },
+  }),
+  mkUnit({
+    id: 'O15051', faction: 'ea', tier: 'A', nameZh: '蔚藍決鬥鋼彈', nameEn: 'BLU DUEL GUNDAM',
+    rifleLabel: 'M7G2 型收納式光束槍', baseAmmo: 16, baseDmg: 108, baseFireCd: 0.36, beam: BEAM_SPRAY, twinPrimary: true,
+    meleeLabel: '光束軍刀三連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'asr', name: 'M443 型「蠍子」機動磁軌砲', short: '蠍子磁軌砲', ammo: 3, dmg: 350, cd: 5.8, speed: 1120, railgun: true },
+  }),
+  mkUnit({
+    id: 'O15063', faction: 'ea', tier: 'A', nameZh: '翠綠暴風鋼彈', nameEn: 'VERDE BUSTER GUNDAM',
+    portraitKey: 'O15052',
+    ap: 1400, armorPct: 12,
+    rifleLabel: 'M9009B 複合刺刀裝備型光束步槍 ×2', baseAmmo: 12, baseDmg: 135, baseFireCd: 0.56, beam: BEAM_GREEN, twinPrimary: true,
+    w2: { weapon: 'asr', name: '94mm 高能量光束加農炮（左肩）', short: '94mm 光束炮', ammo: 3, dmg: 430, cd: 5.8, speed: 1080, seedCannon: true, beamWidth: 2.3, beamLength: 215 },
+    w3: { weapon: 'asr', name: '350mm 發射器（右肩）', short: '350mm 磁軌砲', ammo: 3, dmg: 380, cd: 6.0, speed: 1120, railgun: true },
+  }),
+  mkUnit({
+    id: 'O15004', faction: 'ea', tier: 'C', nameZh: '攻擊刃', nameEn: 'STRIKE DAGGER',
+    rifleLabel: '57mm 光束步槍', baseAmmo: 12, baseDmg: 160, baseFireCd: 0.64, beam: BEAM_PINK,
+    meleeLabel: '光束軍刀三連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'vulcan', name: '75mm 頭部火神砲', short: '頭部火神砲', ammo: 8, dmg: 48, cd: 4.0, burst: 6, speed: 640 },
+  }),
+  mkUnit({
+    id: 'O15086', faction: 'ea', tier: 'C', nameZh: '105 屠殺刃', nameEn: '105 SLAUGHTER DAGGER',
+    rifleLabel: '高能光束步槍', baseAmmo: 12, baseDmg: 175, baseFireCd: 0.60, beam: BEAM_PINK,
+    meleeLabel: '光束軍刀三連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'asr', name: '雙連裝磁軌砲', short: '雙磁軌砲', ammo: 3, dmg: 145, cd: 6.2, twin: true, speed: 1040, railgun: true },
+  }),
+
+  // ======================== 三艦同盟（歐普 · ORB · 6 台精選） ========================
+  mkUnit({
+    id: 'O15056', faction: 'orb', tier: 'A', nameZh: '翔翼攻擊（穆專用機）', nameEn: 'AILE STRIKE (MU LA FLAGA CUSTOM)',
+    speed: 1.34, boost: 158,
+    rifleLabel: '高能光束步槍', baseAmmo: 12, baseDmg: 250, baseFireCd: 0.60, beam: BEAM_PINK,
+    meleeLabel: '光束軍刀三連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'bazooka', name: '350mm 火箭筒', short: '火箭筒', ammo: 3, dmg: 350, cd: 6.0 },
+  }),
+  mkUnit({
+    id: 'O15019', faction: 'orb', tier: 'S', nameZh: '自由鋼彈', nameEn: 'FREEDOM GUNDAM',
+    ap: 1650, speed: 1.46, boost: 180,
+    rifleLabel: '天狼座光束步槍', baseAmmo: 12, baseDmg: 295, baseFireCd: 0.56, beam: BEAM_PINK,
+    meleeLabel: '蜥蜴光束軍刀', meleeColor: [1.0, 0.34, 0.68], meleeMult: 1.42,
+    w3: { weapon: 'asr', name: '旗魚式雙連裝磁軌砲', short: '旗魚磁軌砲', ammo: 3, dmg: 215, cd: 5.8, twin: true, speed: 1120, railgun: true },
+  }),
+  mkUnit({
+    id: 'O15067', faction: 'orb', tier: 'S', nameZh: '自由鋼彈（流星裝備）', nameEn: 'FREEDOM GUNDAM (METEOR)',
+    ap: 1780, speed: 1.40, boost: 185, armorPct: 16,
+    rifleLabel: '流星雙管大型光束砲', baseAmmo: 4, baseDmg: 210, baseFireCd: 0.72,
+    beam: { width: 2.4, length: 220, speed: 1020, range: 580, color: [1.0, 0.14, 0.22], seedCannon: true, holdDur: 0.30 }, twinPrimary: true,
+    meleeLabel: '流星大型光束劍', meleeColor: [1.0, 0.32, 0.80], meleeMult: 1.62,
+    w3: { weapon: 'missile', name: '流星 60 連裝飛彈齊射', short: '流星飛彈', ammo: 4, dmg: 120, cd: 5.0, count: 16 },
+  }),
+  mkUnit({
+    id: 'O15071', faction: 'orb', tier: 'S', nameZh: '正義鋼彈', nameEn: 'JUSTICE GUNDAM',
+    portraitKey: 'O15017',
+    ap: 1650, speed: 1.48, boost: 182,
+    rifleLabel: '天狼座光束步槍', baseAmmo: 12, baseDmg: 285, baseFireCd: 0.56, beam: BEAM_PINK,
+    meleeLabel: '雙頭光束軍刀', meleeColor: [1.0, 0.32, 0.72], meleeMult: 1.52,
+    w3: { weapon: 'boomerang', name: '光束迴力鏢（追蹤・緩速）', short: '追蹤迴力鏢', ammo: 3, dmg: 190, cd: 4.8, count: 2, speed: 460, slowPct: 0.25, slowDur: 3.0, mesh: '2226' },
+  }),
+  mkUnit({
+    id: 'O15070', faction: 'orb', tier: 'S', nameZh: '正義鋼彈（流星裝備）', nameEn: 'JUSTICE GUNDAM (METEOR)',
+    ap: 1780, speed: 1.42, boost: 185, armorPct: 16,
+    rifleLabel: '流星雙管大型光束砲', baseAmmo: 4, baseDmg: 210, baseFireCd: 0.72,
+    beam: { width: 2.4, length: 220, speed: 1020, range: 580, color: [1.0, 0.14, 0.22], seedCannon: true, holdDur: 0.30 }, twinPrimary: true,
+    meleeLabel: '流星大型光束劍', meleeColor: [1.0, 0.36, 0.92], meleeMult: 1.62,
+    w3: { weapon: 'missile', name: '流星 60 連裝飛彈齊射', short: '流星飛彈', ammo: 4, dmg: 120, cd: 5.0, count: 16 },
+  }),
+  mkUnit({
+    id: 'O15005', faction: 'orb', tier: 'C', nameZh: 'M1 異端', nameEn: 'M1 ASTRAY',
+    rifleLabel: '71 式光束步槍', baseAmmo: 12, baseDmg: 165, baseFireCd: 0.62, beam: BEAM_PINK,
+    meleeLabel: '70 式光束軍刀', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'vulcan', name: '75mm 頭部火神砲', short: '頭部火神砲', ammo: 8, dmg: 52, cd: 4.0, burst: 6, speed: 640 },
+  }),
+  mkUnit({
+    id: 'O15059', faction: 'zaft', tier: 'S', nameZh: '觀星者鋼彈', nameEn: 'STARGAZER GUNDAM',
+    ap: 1620, speed: 1.50, boost: 188,
+    rifleLabel: '光束手槍', baseAmmo: 16, baseDmg: 245, baseFireCd: 0.52, beam: BEAM_CYAN,
+    meleeLabel: '光輪衝擊斬', meleeColor: [0.35, 1.0, 0.85], meleeMult: 1.44,
+    w3: { weapon: 'missile', name: '光輝傳遞者光環齊射', short: '光環齊射', ammo: 4, dmg: 175, cd: 5.2, count: 8, beamColor: [0.40, 1.0, 0.85] },
+  }),
+
+  // ======================== 札夫特（ZAFT · 23 台，含觀星者） ========================
+  mkUnit({
+    id: 'O16022', faction: 'zaft', tier: 'S', nameZh: '神意鋼彈', nameEn: 'PROVIDENCE GUNDAM',
+    ap: 1720, speed: 1.40, boost: 178, armorPct: 16,
+    rifleLabel: '審判光束步槍', baseAmmo: 12, baseDmg: 300, baseFireCd: 0.58, beam: BEAM_GREEN,
+    meleeLabel: '大型複合光束軍刀', meleeColor: [0.35, 1.0, 0.50], meleeMult: 1.46,
+    w3: { weapon: 'funnel', name: '龍騎兵系統（DRAGOON）', short: '龍騎兵系統', ammo: 1, dmg: 38, cd: 12.0, duration: 10.0, count: 8, beamColor: [0.24, 1.0, 0.50] },
+  }),
+  mkUnit({
+    id: 'O16008', faction: 'zaft', tier: 'A', nameZh: '神盾鋼彈', nameEn: 'AEGIS GUNDAM',
+    speed: 1.30,
+    rifleLabel: '60mm 高能光束步槍', baseAmmo: 12, baseDmg: 235, baseFireCd: 0.60, beam: BEAM_GREEN,
+    meleeLabel: '四肢光束軍刀亂舞', meleeColor: [1.0, 0.34, 0.68], meleeMult: 1.42,
+    w3TransformModel: 'O16009',
+    w3: { weapon: 'asr', name: '海妖魔獸腹部光束砲', short: '海妖魔獸砲', ammo: 2, dmg: 450, cd: 6.4, speed: 1040, seedCannon: true, beamWidth: 2.4, beamLength: 210 },
+  }),
+  mkUnit({
+    id: 'O16010', faction: 'zaft', tier: 'A', nameZh: '決鬥鋼彈', nameEn: 'DUEL GUNDAM',
+    rifleLabel: '57mm 高能光束步槍', baseAmmo: 12, baseDmg: 230, baseFireCd: 0.62, beam: BEAM_GREEN,
+    meleeLabel: '光束軍刀三連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'bazooka', name: '175mm 榴彈砲', short: '175mm 榴彈砲', ammo: 3, dmg: 330, cd: 5.8 },
+  }),
+  mkUnit({
+    id: 'O16011', faction: 'zaft', tier: 'A', nameZh: '決鬥鋼彈（突擊護甲）', nameEn: 'DUEL GUNDAM ASSAULTSHROUD',
+    ap: 1410, armorPct: 12,
+    rifleLabel: '57mm 高能光束步槍', baseAmmo: 12, baseDmg: 240, baseFireCd: 0.60, beam: BEAM_GREEN,
+    meleeLabel: '光束軍刀三連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'asr', name: '「破壞神（Shiva）」115mm 電磁軌道砲', short: '破壞神磁軌砲', ammo: 3, dmg: 360, cd: 5.8, speed: 1120, railgun: true },
+  }),
+  mkUnit({
+    id: 'O16012', faction: 'zaft', tier: 'A', nameZh: '暴風鋼彈', nameEn: 'BUSTER GUNDAM',
+    ap: 1380, armorPct: 11,
+    rifleLabel: '高能收束火線步槍', baseAmmo: 12, baseDmg: 270, baseFireCd: 0.72, beam: BEAM_GREEN,
+    meleeLabel: '槍托重擊三連打', meleeColor: [0.65, 1.0, 0.45], meleeStyle: 'fist',
+    w3: { weapon: 'missile', name: '6 連裝飛彈莢艙', short: '6連飛彈', ammo: 3, dmg: 160, cd: 5.6, count: 6 },
+  }),
+  mkUnit({
+    id: 'O16016', faction: 'zaft', tier: 'A', nameZh: '暴風鋼彈（磁軌砲）', nameEn: 'BUSTER GUNDAM (GUN LAUNCHER)',
+    ap: 1380, armorPct: 11,
+    rifleLabel: '350mm 磁軌砲', baseAmmo: 6, baseDmg: 265, baseFireCd: 0.70, railgunPrimary: true,
+    meleeLabel: '槍托重擊三連打', meleeColor: [0.65, 1.0, 0.45], meleeStyle: 'fist',
+    w3: { weapon: 'asr', name: '超高衝擊長程狙擊砲', short: '超高衝擊砲', ammo: 2, dmg: 465, cd: 6.5, speed: 1100, seedCannon: true, beamWidth: 2.4, beamLength: 220 },
+  }),
+  mkUnit({
+    id: 'O16013', faction: 'zaft', tier: 'A', nameZh: '電擊鋼彈', nameEn: 'BLITZ GUNDAM',
+    speed: 1.32, boost: 154,
+    rifleLabel: '盾載光束步槍', baseAmmo: 12, baseDmg: 225, baseFireCd: 0.60, beam: BEAM_GREEN,
+    meleeLabel: '光束軍刀三連斬', meleeColor: [1.0, 0.36, 0.66], meleeMult: 1.35,
+    w3: {
+      weapon: 'asr',
+      name: '3 連裝超高速運動體貫徹彈「槍騎兵標槍」',
+      short: '槍騎兵標槍',
+      ammo: 3,
+      dmg: 135,
+      cd: 5.8,
+      burst: 3,
+      burstInterval: 0.085,
+      speed: 1120,
+      railgun: true,
+      mesh: '1309',
+      slowPct: 0.20,
+      slowDur: 3.0,
+    },
+  }),
+  mkUnit({
+    id: 'O16001', faction: 'zaft', tier: 'B', nameZh: '拉寇', nameEn: 'LAGOWE',
+    isNonHumanoid: true, hangarScale: 1.0, hangarZoom: 2.3,
+    rifleLabel: '雙管光束砲', baseAmmo: 12, baseDmg: 115, baseFireCd: 0.56, beam: BEAM_GREEN, twinPrimary: true,
+    meleeLabel: '雙頭光束獠牙', meleeColor: [1.0, 0.55, 0.25], meleeStyle: 'claw',
+    w3: { weapon: 'rush', name: '光束牙突擊衝刺', short: '光束牙衝刺', ammo: 99, dmg: 95, cd: 5.0, duration: 0.24, speed: 480 },
+  }),
+  mkUnit({
+    id: 'O16003', faction: 'zaft', tier: 'B', nameZh: '席古', nameEn: 'CGUE',
+    rifleLabel: '76mm 重突擊機槍', baseAmmo: 44, baseDmg: 34, baseFireCd: 0.088,
+    meleeLabel: '重斬刀三連斬', meleeColor: [0.85, 0.92, 1.0],
+    w3: { weapon: 'vulcan', name: '28mm 盾載連裝格林機砲', short: '盾載格林砲', ammo: 4, dmg: 40, cd: 4.8, burst: 14, burstInterval: 0.048, speed: 700 },
+  }),
+  mkUnit({
+    id: 'O16006', faction: 'zaft', tier: 'B', nameZh: '蓋茲', nameEn: 'GuAIZ',
+    rifleLabel: '光束步槍', baseAmmo: 12, baseDmg: 205, baseFireCd: 0.62, beam: BEAM_GREEN,
+    meleeLabel: '光束爪連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'bazooka', name: '175mm 榴彈砲', short: '175mm 榴彈砲', ammo: 3, dmg: 310, cd: 5.8 },
+  }),
+  mkUnit({
+    id: 'O16007', faction: 'zaft', tier: 'B', nameZh: '蓋茲（指揮官機）', nameEn: 'GuAIZ (COMMANDER TYPE)',
+    ap: 1180, speed: 1.18,
+    rifleLabel: '高能光束步槍', baseAmmo: 12, baseDmg: 215, baseFireCd: 0.58, beam: BEAM_GREEN,
+    meleeLabel: '光束爪連斬', meleeColor: [1.0, 0.36, 0.66],
+    w3: { weapon: 'asr', name: '雙聯裝光束砲', short: '雙光束砲', ammo: 2, dmg: 210, cd: 5.8, twin: true, speed: 1000, seedCannon: true, beamWidth: 2.0, beamLength: 185 },
+  }),
+  mkUnit({
+    id: 'O16043', faction: 'zaft', tier: 'B', nameZh: '基恩（米蓋爾專用機）', nameEn: 'GINN (MIGUEL CUSTOM)',
+    ap: 1160, speed: 1.18, boost: 128,
+    rifleLabel: '76mm 重突擊機槍', baseAmmo: 44, baseDmg: 35, baseFireCd: 0.084,
+    meleeLabel: '重斬刀三連斬', meleeColor: [1.0, 0.62, 0.25], meleeMult: 1.22,
+    w3: { weapon: 'missile', name: '帕爾杜斯 3 連裝飛彈', short: '3連飛彈', ammo: 3, dmg: 140, cd: 5.6, count: 3 },
+  }),
+  mkUnit({
+    id: 'O16052', faction: 'zaft', tier: 'B', nameZh: '地獄犬型巴庫獵犬', nameEn: 'KERBEROS BuCUE HOUND',
+    isNonHumanoid: true, hangarScale: 1.0, hangarZoom: 2.3,
+    rifleLabel: '雙連裝光束砲', baseAmmo: 12, baseDmg: 120, baseFireCd: 0.56, beam: BEAM_GREEN, twinPrimary: true,
+    meleeLabel: '地獄犬光束獠牙', meleeColor: [1.0, 0.36, 0.66], meleeStyle: 'claw',
+    w3: { weapon: 'rush', name: '光束牙突擊衝刺', short: '光束牙衝刺', ammo: 99, dmg: 95, cd: 5.0, duration: 0.24, speed: 480 },
+  }),
+  mkUnit({
+    id: 'O16059', faction: 'zaft', tier: 'B', nameZh: '地獄犬型巴庫（亞歷克機）', nameEn: 'KERBEROS BuCUE HOUND (ALEC CUSTOM)',
+    isNonHumanoid: true, hangarScale: 1.0, hangarZoom: 2.3,
+    ap: 1180, speed: 1.20,
+    rifleLabel: '高能光束砲', baseAmmo: 12, baseDmg: 125, baseFireCd: 0.56, beam: BEAM_GREEN, twinPrimary: true,
+    meleeLabel: '地獄犬光束獠牙', meleeColor: [0.35, 1.0, 0.55], meleeStyle: 'claw',
+    w3: { weapon: 'rush', name: '光束牙突擊衝刺', short: '光束牙衝刺', ammo: 99, dmg: 95, cd: 5.0, duration: 0.24, speed: 480 },
+  }),
+  mkUnit({
+    id: 'O16002', faction: 'zaft', tier: 'C', nameZh: '基恩', nameEn: 'GINN',
+    rifleLabel: '76mm 重突擊機槍', baseAmmo: 36, baseDmg: 28, baseFireCd: 0.095,
+    meleeLabel: '重斬刀三連斬', meleeColor: [0.80, 0.88, 0.96],
+    w3: { weapon: 'bazooka', name: '3 連裝火箭砲', short: '火箭砲', ammo: 3, dmg: 245, cd: 6.4 },
+  }),
+  mkUnit({
+    id: 'O16015', faction: 'zaft', tier: 'C', nameZh: '基恩（帕爾杜斯）', nameEn: 'GINN (PARDUS)',
+    rifleLabel: '76mm 重突擊機槍', baseAmmo: 36, baseDmg: 28, baseFireCd: 0.095,
+    meleeLabel: '重斬刀三連斬', meleeColor: [0.80, 0.88, 0.96],
+    w3: { weapon: 'missile', name: '帕爾杜斯飛彈莢艙', short: '飛彈莢艙', ammo: 3, dmg: 125, cd: 6.0, count: 4 },
+  }),
+  mkUnit({
+    id: 'O16042', faction: 'zaft', tier: 'C', nameZh: '基恩（重爆擊 D 裝備）', nameEn: 'GINN (D EQUIPMENT)',
+    rifleLabel: '76mm 重突擊機槍', baseAmmo: 36, baseDmg: 29, baseFireCd: 0.094,
+    meleeLabel: '重斬刀三連斬', meleeColor: [0.80, 0.88, 0.96],
+    w3: { weapon: 'missile', name: '重爆擊飛彈齊射', short: '重爆飛彈', ammo: 3, dmg: 140, cd: 6.0, count: 6 },
+  }),
+  mkUnit({
+    id: 'O16014', faction: 'zaft', tier: 'C', nameZh: '札烏特', nameEn: 'ZuOOT',
+    isNonHumanoid: true, hangarScale: 1.0, hangarZoom: 2.35,
+    rifleLabel: '雙聯裝機關砲', baseAmmo: 38, baseDmg: 24, baseFireCd: 0.14, twinPrimary: true,
+    meleeLabel: '砲架衝撞', meleeColor: [1.0, 0.72, 0.28], meleeStyle: 'fist',
+    w3: { weapon: 'bazooka', name: '雙連裝加農砲', short: '雙加農砲', ammo: 3, dmg: 145, cd: 6.2, twin: true },
+  }),
+  mkUnit({
+    id: 'O16017', faction: 'zaft', tier: 'C', nameZh: '巴庫', nameEn: 'BuCUE',
+    isNonHumanoid: true, hangarScale: 1.0, hangarZoom: 2.3,
+    rifleLabel: '連裝機砲', baseAmmo: 36, baseDmg: 30, baseFireCd: 0.11,
+    meleeLabel: '前爪突擊', meleeColor: [0.95, 0.75, 0.35], meleeStyle: 'claw',
+    w3: { weapon: 'rush', name: '光束牙突擊衝刺', short: '光束牙衝刺', ammo: 99, dmg: 95, cd: 5.0, duration: 0.24, speed: 480 },
+  }),
+  mkUnit({
+    id: 'O16020', faction: 'zaft', tier: 'C', nameZh: '巴庫（雙管磁軌砲）', nameEn: 'BuCUE (2*RAIL GUN)',
+    isNonHumanoid: true, hangarScale: 1.0, hangarZoom: 2.3,
+    rifleLabel: '連裝機砲', baseAmmo: 36, baseDmg: 30, baseFireCd: 0.11,
+    meleeLabel: '前爪突擊', meleeColor: [0.95, 0.75, 0.35], meleeStyle: 'claw',
+    w3: { weapon: 'rush', name: '光束牙突擊衝刺', short: '光束牙衝刺', ammo: 99, dmg: 95, cd: 5.0, duration: 0.24, speed: 480 },
+  }),
+  mkUnit({
+    id: 'O16019', faction: 'zaft', tier: 'C', nameZh: '迪恩', nameEn: 'DINN',
+    speed: 1.12, boost: 116,
+    rifleLabel: '連裝突擊霰彈砲', baseAmmo: 8, baseDmg: 18, baseFireCd: 0.56, shotgunPellets: 7,
+    meleeLabel: '格鬥鉤爪', meleeColor: [0.80, 0.90, 1.0], meleeStyle: 'claw',
+    w3: { weapon: 'missile', name: '空對地飛彈', short: '空對地飛彈', ammo: 3, dmg: 126, cd: 6.0, count: 4 },
+  }),
+  mkUnit({
+    id: 'O16021', faction: 'zaft', tier: 'C', nameZh: '佐諾', nameEn: 'ZNO',
+    ap: 980, armorPct: 6,
+    rifleLabel: '音速魚雷砲', baseAmmo: 6, baseDmg: 195, baseFireCd: 0.70, explosivePrimary: true,
+    meleeLabel: '爪擊三連斬', meleeColor: [0.35, 0.90, 1.0], meleeStyle: 'claw',
+    w3: { weapon: 'asr', name: '胸部熱能光束砲', short: '熱能砲', ammo: 2, dmg: 350, cd: 6.2, speed: 940, seedCannon: true, beamWidth: 2.1, beamLength: 190 },
+  }),
+];
+
+export const SD_UNITS = Object.fromEntries(SD_UNIT_LIST.map((u) => [u.id, u]));
+
+// Enemy spawn pools when playing AS each faction
+export const SD_FACTION_POOLS = {
+  ea: {
+    mooks: ['O16002', 'O16015', 'O16019'],
+    bosses: ['O16008', 'O16010', 'O16011', 'O16012', 'O16013'],
+    megaBoss: 'O16022', // 神意鋼彈
+  },
+  zaft: {
+    mooks: ['O15004', 'O15086', 'O15005'],
+    bosses: ['O15011', 'O15013', 'O15001', 'O15016', 'O15022', 'O15029', 'O15077', 'O15051', 'O15063'],
+    megaBoss: 'O15019', // 自由鋼彈
+  },
+  orb: {
+    mooks: ['O16002', 'O15004', 'O16006'],
+    bosses: ['O15016', 'O15022', 'O15029', 'O15077', 'O16008', 'O16011', 'O16012', 'O16013'],
+    megaBoss: 'O16022', // 神意鋼彈
+  },
+};
+
+export const SD_PRELOAD_IDS = ['O15011', 'O15004', 'O16002', 'O15019', 'O15005'];

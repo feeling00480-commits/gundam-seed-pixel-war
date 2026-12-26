@@ -1,0 +1,10 @@
+node_modules/
+backups/
+review/
+sd-seed-pipeline/
+preview/
+.agents/
+sdgw_glb_list.txt
+*.log
+.DS_Store
+Thumbs.db

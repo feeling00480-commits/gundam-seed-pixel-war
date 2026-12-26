@@ -1,0 +1,227 @@
+{
+  "code": "O16001",
+  "sourceFile": "O16001.model.glb",
+  "rigType": "sd_animated",
+  "isNonHumanoid": true,
+  "scale": 1.5,
+  "sdModelScale": 0.0506,
+  "groundY": -0.4315,
+  "centerX": -1.2202,
+  "centerZ": 4.7443,
+  "headCenter": [
+    0,
+    9.3069,
+    0
+  ],
+  "headRadius": 18.4968,
+  "bounds": {
+    "min": [
+      -16.515,
+      0,
+      -15.2478
+    ],
+    "max": [
+      16.515,
+      18.6137,
+      15.2478
+    ]
+  },
+  "actions": {
+    "idle": {
+      "clip": "wait_01",
+      "loop": true,
+      "speed": 1
+    },
+    "run": {
+      "clip": "run_forward",
+      "loop": true,
+      "speed": 1.2625
+    },
+    "runB": {
+      "clip": "run_backward",
+      "loop": true,
+      "speed": 1.2625
+    },
+    "runL": {
+      "clip": "run_left",
+      "loop": true,
+      "speed": 1.2625
+    },
+    "runR": {
+      "clip": "run_right",
+      "loop": true,
+      "speed": 1.2625
+    },
+    "boost": {
+      "clip": "boost_forward_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostB": {
+      "clip": "boost_backward_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostL": {
+      "clip": "boost_left_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostR": {
+      "clip": "boost_right_02",
+      "loop": true,
+      "speed": 1
+    },
+    "air": {
+      "clip": "jump_02",
+      "loop": true,
+      "speed": 1
+    },
+    "land": {
+      "clip": "jump_03",
+      "loop": false,
+      "speed": 2.72
+    },
+    "hurt": {
+      "clip": "hurt_melee",
+      "loop": false,
+      "speed": 1
+    },
+    "down": {
+      "clip": "knockdown",
+      "loop": false,
+      "speed": 1
+    },
+    "melee1": {
+      "clip": "atk02_dash03",
+      "loop": false,
+      "speed": 1.5
+    },
+    "melee2": {
+      "clip": "atk02_stay03",
+      "loop": false,
+      "speed": 1.5
+    },
+    "melee3": {
+      "clip": "atk02_stay04",
+      "loop": false,
+      "speed": 1.5
+    },
+    "meleeDash": {
+      "clip": "atk02_dash02",
+      "loop": true,
+      "speed": 1
+    },
+    "shoot1": {
+      "clip": "atk03_stay",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot1Run": {
+      "clip": "atk03_run_forward",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot1RunB": {
+      "clip": "atk03_run_backward",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot1RunL": {
+      "clip": "atk03_run_left",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot1RunR": {
+      "clip": "atk03_run_right",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot1Dash": {
+      "clip": "atk03_dash_forward",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot1Air": {
+      "clip": "atk03_jump",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot3": {
+      "clip": "atk01_stay",
+      "loop": false,
+      "speed": 2
+    },
+    "shoot3Run": {
+      "clip": "atk03_run_forward",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot3Dash": {
+      "clip": "atk03_dash_forward",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot3Air": {
+      "clip": "atk03_jump",
+      "loop": false,
+      "speed": 1.4
+    }
+  },
+  "weaponParts": {
+    "slot1Hide": [
+      "BS"
+    ],
+    "slot2Hide": [],
+    "slot3Hide": [
+      "BS"
+    ],
+    "alwaysHide": []
+  },
+  "muzzleNodes": {
+    "slot1": "beam rifle01",
+    "slot1List": [
+      "beam rifle01",
+      "beam rifle02"
+    ],
+    "slot1FireTime": 0.3333,
+    "slot3": "BipR03",
+    "slot3List": [
+      "BipR03"
+    ],
+    "slot3FireTime": 0.22,
+    "saber": "beam sword01"
+  },
+  "swordLights": {
+    "nodes": [
+      "beam sword01",
+      "beam sword02"
+    ],
+    "length": 12.6,
+    "color": [
+      1,
+      0.4,
+      1
+    ],
+    "texture": ""
+  },
+  "projectiles": {
+    "slot1": null,
+    "slot3": null,
+    "funnel": null
+  },
+  "beamColors": {
+    "slot1": [
+      0.6667,
+      1,
+      0.5
+    ],
+    "slot3": [
+      1,
+      0.36,
+      0.76
+    ]
+  },
+  "clipsCopied": 25,
+  "totalTris": 3615
+}

@@ -1,0 +1,3004 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="GUNDAM" />
+  <link rel="icon" type="image/png" sizes="64x64" href="./assets/icons/favicon-64.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/icon-180.png" />
+  <link rel="manifest" href="./manifest.webmanifest?v=1.4.2" />
+  <title>機動戦士ガンダムSEED // 廢墟都市戰線</title>
+  <style>
+    :root {
+      --ui-scale: 1;
+      --pc-scale: 1;
+      --sai-left: env(safe-area-inset-left, 0px);
+      --sai-right: env(safe-area-inset-right, 0px);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+      background: #080b0f;
+      font-family: "Consolas", "Microsoft JhengHei", "Segoe UI", monospace;
+      color: #e6edf4;
+      -webkit-font-smoothing: antialiased;
+    }
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #070a0e;
+      cursor: default;
+      overflow: hidden;
+    }
+    #stage.playing { cursor: none; }
+    #gl-canvas {
+      display: block;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      background: #171c24;
+      box-shadow: 0 0 0 2px #2b3540, 0 0 48px rgba(0, 0, 0, 0.9);
+    }
+    #hud-canvas {
+      position: absolute;
+      pointer-events: none;
+    }
+    #cockpit-canvas {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      pointer-events: none;
+      opacity: 0.95;
+    }
+
+    /* Authentic Stepped Retro-Military Pixel-Art Panels */
+    .pixel-panel {
+      position: fixed;
+      background: #11161df0;
+      border: 2px solid #596c7d;
+      box-shadow:
+        inset 0 0 0 2px #1c2530,
+        0 0 0 2px #090c10,
+        4px 4px 0 0 rgba(0, 0, 0, 0.65);
+      padding: 8px 12px;
+      font-size: 12px;
+      line-height: 1.5;
+      letter-spacing: 0.04em;
+      pointer-events: auto;
+    }
+    .hidden-hud { display: none !important; }
+
+    #top-left {
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 12px 6px 6px;
+      border-left: 4px solid #6ec288;
+    }
+    #hud-portrait {
+      width: 52px;
+      height: 52px;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      border: 2px solid #5b7268;
+      background: #0d1410;
+      flex-shrink: 0;
+    }
+    #top-left .title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #a2ebb6;
+      letter-spacing: 0.08em;
+      text-shadow: 2px 2px 0 #090d11;
+    }
+    #top-left .sub {
+      color: #a6b6c7;
+      font-size: 11px;
+      margin-top: 2px;
+    }
+    #top-right {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+      flex-wrap: nowrap;
+      justify-content: flex-end;
+    }
+    .px-btn {
+      background: #151c25;
+      border: 2px solid #56687a;
+      box-shadow:
+        inset 0 -2px 0 0 #0c1016,
+        inset 0 2px 0 0 #263240,
+        0 0 0 2px #090c10,
+        3px 3px 0 0 rgba(0, 0, 0, 0.6);
+      color: #dde8f2;
+      padding: 6px 11px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+      text-shadow: 1px 1px 0 #090c10;
+    }
+    .px-btn:hover {
+      border-color: #f0ae4a;
+      background: #202a36;
+      color: #fff3d6;
+    }
+    .px-btn:active {
+      transform: translate(1px, 1px);
+      box-shadow: 0 0 0 2px #090c10, 1px 1px 0 0 rgba(0, 0, 0, 0.7);
+    }
+    .px-btn.active {
+      background: #3b2a17;
+      border-color: #f5b349;
+      color: #ffe39e;
+      box-shadow:
+        inset 0 -2px 0 0 #24190c,
+        inset 0 2px 0 0 #593f21,
+        0 0 0 2px #090c10,
+        3px 3px 0 0 rgba(0, 0, 0, 0.6);
+    }
+    #bottom-right {
+      bottom: 12px;
+      right: 12px;
+      z-index: 20;
+      pointer-events: none;
+      color: #b4c3d4;
+      font-size: 11px;
+      text-align: right;
+    }
+    #bottom-right kbd {
+      display: inline-block;
+      padding: 0 5px;
+      margin: 0 2px;
+      border: 2px solid #5a6c7e;
+      background: #1a232e;
+      box-shadow: inset 0 -1px 0 #0b0f14;
+      color: #f7dba3;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    #perf {
+      position: fixed;
+      bottom: 12px;
+      left: 12px;
+      z-index: 20;
+      pointer-events: none;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: #9cb0c4;
+      background: #10151ce8;
+      border: 2px solid #445363;
+      box-shadow: 0 0 0 2px #090c10, 3px 3px 0 0 rgba(0, 0, 0, 0.6);
+      padding: 5px 9px;
+    }
+
+    /* Retro-Military Pixel-Art Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(0, 0, 0, 0.22) 0px,
+          rgba(0, 0, 0, 0.22) 2px,
+          rgba(8, 12, 18, 0.70) 2px,
+          rgba(8, 12, 18, 0.70) 4px
+        );
+      cursor: default;
+    }
+    .modal-backdrop.open { display: flex; }
+    /* Unified Monochrome Pixel-Art Military Modals (Matches 08th MS Team White Stencil Cover) */
+    .modal-box {
+      width: min(860px, calc(94vw / var(--pc-scale)));
+      transform: scale(var(--pc-scale));
+      transform-origin: center center;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(255, 255, 255, 0.025) 0px,
+          rgba(255, 255, 255, 0.025) 2px,
+          rgba(0, 0, 0, 0) 2px,
+          rgba(0, 0, 0, 0) 4px
+        ),
+        #0c1016f2;
+      border: 4px solid #dce4ee;
+      box-shadow:
+        inset 0 0 0 4px #18202b,
+        inset 0 0 0 6px #06090d,
+        0 0 0 4px #06090d,
+        8px 8px 0 0 rgba(0, 0, 0, 0.86);
+      padding: 16px 30px 24px;
+      text-align: center;
+      position: relative;
+    }
+    .modal-header-bar {
+      display: block;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      padding: 4px 136px;
+      margin: 0 0 14px;
+      min-height: 30px;
+      line-height: 22px;
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", Consolas, monospace;
+      font-size: 20px;
+      font-weight: 900;
+      color: #ffffff;
+      letter-spacing: 0.16em;
+      text-shadow: 2px 2px 0 #05080c;
+    }
+    .modal-sub {
+      font-size: 13px;
+      color: #b4beca;
+      margin-bottom: 18px;
+      line-height: 1.5;
+    }
+
+    /* Title Menu — Official 08th MS Team White Stencil Logo + Matching Vertical Menu */
+    #title-overlay {
+      background:
+        radial-gradient(circle at 50% 48%, rgba(6, 10, 15, 0.34) 0%, rgba(4, 7, 11, 0.72) 100%);
+    }
+    .title-clean-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      transform: scale(var(--pc-scale));
+      transform-origin: center center;
+    }
+    .title-logo-img {
+      width: min(720px, 84vw);
+      height: auto;
+      display: block;
+      margin-bottom: 32px;
+      image-rendering: auto;
+      filter:
+        drop-shadow(0 0 2px rgba(255, 255, 255, 0.85))
+        drop-shadow(0 0 12px rgba(120, 200, 255, 0.45))
+        drop-shadow(4px 4px 0 #05080c);
+      pointer-events: none;
+    }
+    .title-vertical-menu {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+    .title-menu-item {
+      background: transparent;
+      border: none;
+      color: #ffffff;
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", "Yu Gothic", "Noto Sans TC", sans-serif;
+      font-size: clamp(26px, 2.7vw, 34px);
+      font-weight: 900;
+      letter-spacing: 0.26em;
+      padding: 8px 42px;
+      cursor: pointer;
+      text-shadow:
+        3px 3px 0 #05080c,
+        -1px -1px 0 #05080c,
+        1px -1px 0 #05080c,
+        -1px 1px 0 #05080c,
+        0 0 16px rgba(0, 0, 0, 0.85);
+      transition: transform 0.12s ease, opacity 0.12s ease, text-shadow 0.12s ease;
+      position: relative;
+      opacity: 0.94;
+    }
+    .title-menu-item::before {
+      content: "▶";
+      position: absolute;
+      left: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      opacity: 0;
+      color: #ffffff;
+      font-size: 18px;
+      text-shadow: 2px 2px 0 #05080c;
+      transition: opacity 0.12s ease;
+    }
+    .title-menu-item::after {
+      content: "";
+      position: absolute;
+      left: 36px;
+      right: 42px;
+      bottom: 2px;
+      height: 3px;
+      background: #ffffff;
+      box-shadow: 2px 2px 0 #05080c;
+      opacity: 0;
+      transition: opacity 0.12s ease;
+    }
+    .title-menu-item:hover {
+      opacity: 1;
+      color: #ffffff;
+      transform: scale(1.05);
+      text-shadow:
+        3px 3px 0 #05080c,
+        -1px -1px 0 #05080c,
+        0 0 18px rgba(255, 255, 255, 0.65);
+    }
+    .title-menu-item:hover::before,
+    .title-menu-item:hover::after {
+      opacity: 1;
+    }
+    #title-version-stamp {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(10px, env(safe-area-inset-bottom));
+      font-family: Consolas, "Microsoft JhengHei", monospace;
+      font-size: clamp(9px, 1.8vmin, 11px);
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: rgba(216, 226, 236, 0.72);
+      text-shadow: 1px 1px 0 #05080c;
+      pointer-events: none;
+    }
+    .title-best-record {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: calc(max(10px, env(safe-area-inset-bottom)) + 18px);
+      font-family: Consolas, "Microsoft JhengHei", monospace;
+      font-size: clamp(9px, 1.8vmin, 11px);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: rgba(255, 214, 122, 0.88);
+      text-shadow: 1px 1px 0 #05080c;
+      pointer-events: none;
+    }
+    .title-best-record:empty {
+      display: none;
+    }
+
+    /* Step 1: Faction Emblem Select (Monochrome Pixel Military Style) */
+    #faction-overlay .modal-box {
+      width: min(920px, 94vw);
+      padding: 16px 38px 26px;
+    }
+    .emblem-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 26px;
+      margin: 10px 0 6px;
+    }
+    .emblem-card {
+      background: #11161e;
+      border: 3px solid #687686;
+      box-shadow:
+        inset 0 -4px 0 0 #090c11,
+        inset 0 4px 0 0 #202a36,
+        0 0 0 3px #06090d,
+        6px 6px 0 0 rgba(0, 0, 0, 0.82);
+      padding: 24px 22px 20px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      transition: transform 0.1s steps(2), border-color 0.1s steps(2), background 0.1s steps(2);
+    }
+    .emblem-card:hover {
+      border-color: #ffffff;
+      background: #1a222d;
+      transform: translate(-3px, -3px);
+      box-shadow:
+        inset 0 -4px 0 0 #0e131b,
+        inset 0 4px 0 0 #2e3b4c,
+        0 0 0 3px #06090d,
+        9px 9px 0 0 rgba(0, 0, 0, 0.88);
+    }
+    .emblem-img {
+      width: 288px;
+      height: 180px;
+      image-rendering: auto;
+      border: 3px solid #06090d;
+      box-shadow: 0 0 0 2px #8a98a8, 4px 4px 0 rgba(0, 0, 0, 0.7);
+      background: #0a0d12;
+      object-fit: contain;
+      padding: 10px;
+      box-sizing: border-box;
+    }
+    #emblem-ea-img   { background: radial-gradient(circle at 50% 48%, #1e3a66 0%, #0b1629 100%); }
+    #emblem-zaft-img { background: radial-gradient(circle at 50% 50%, #d9dfe8 0%, #6b7688 72%, #2a181e 100%); filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45)); }
+    #emblem-orb-img  { background: radial-gradient(circle at 50% 50%, #3a2a0e 0%, #140e04 100%); }
+    .emblem-card:hover .emblem-img {
+      box-shadow: 0 0 0 2px #ffffff, 4px 4px 0 rgba(0, 0, 0, 0.78);
+    }
+    .emblem-title {
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: 0.20em;
+      color: #ffffff;
+      text-shadow: 3px 3px 0 #05080c;
+    }
+    .emblem-sub {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #aeb8c4;
+    }
+
+    /* Step 2: Unit Select Cards (Monochrome Pixel Military Style) */
+    #unit-overlay .modal-box {
+      width: min(980px, calc(94vw / var(--pc-scale)));
+      padding: 16px 36px 24px;
+      max-height: calc(92vh / var(--pc-scale));
+      overflow: auto;
+    }
+    #unit-group-efsf .faction-card, #unit-group-zeon .faction-card { padding:11px 13px; gap:12px; }
+    #unit-group-efsf .faction-portrait, #unit-group-zeon .faction-portrait { width:84px; height:84px; }
+    @media (max-width: 900px) {
+      #unit-group-efsf { grid-template-columns:1fr; }
+    }
+    .faction-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 22px;
+      margin: 12px 0 24px;
+    }
+    .faction-grid.hidden-group { display: none; }
+    .faction-card {
+      background: #11161e;
+      border: 3px solid #687686;
+      box-shadow:
+        inset 0 -4px 0 0 #090c11,
+        inset 0 4px 0 0 #202a36,
+        0 0 0 3px #06090d,
+        6px 6px 0 0 rgba(0, 0, 0, 0.82);
+      padding: 20px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      gap: 18px;
+      align-items: center;
+      transition: transform 0.1s steps(2), border-color 0.1s steps(2), background 0.1s steps(2);
+    }
+    .faction-card:hover {
+      border-color: #ffffff;
+      background: #1a222d;
+      transform: translate(-3px, -3px);
+      box-shadow:
+        inset 0 -4px 0 0 #0e131b,
+        inset 0 4px 0 0 #2e3b4c,
+        0 0 0 3px #06090d,
+        9px 9px 0 0 rgba(0, 0, 0, 0.88);
+    }
+    .faction-portrait {
+      width: 124px;
+      height: 124px;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      border: 3px solid #8a98a8;
+      box-shadow: 0 0 0 2px #06090d, 4px 4px 0 rgba(0, 0, 0, 0.72);
+      background: #0a0d12;
+      flex-shrink: 0;
+    }
+    .faction-card:hover .faction-portrait {
+      border-color: #ffffff;
+    }
+    .faction-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      padding: 2px 8px;
+      margin-bottom: 8px;
+      color: #ffffff;
+      background: #1c2430;
+      border: 2px solid #b4c0ce;
+      box-shadow: 2px 2px 0 #06090d;
+    }
+    .faction-name {
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      color: #ffffff;
+      margin-bottom: 8px;
+      text-shadow: 2px 2px 0 #05080c;
+    }
+    .unit-stats {
+      white-space: pre-line;
+      color: #b4e5fb;
+      font: bold 12px/1.6 Consolas, "Microsoft JhengHei", monospace;
+      margin-bottom: 6px;
+    }
+    .faction-desc {
+      font-size: 12.5px;
+      color: #c2cbd6;
+      line-height: 1.65;
+    }
+    .faction-desc .boss-tag {
+      color: #ffffff;
+      font-weight: 700;
+    }
+    .px-back-btn {
+      background: #121820;
+      border: 2px solid #9aa8b8;
+      box-shadow: inset 0 -2px 0 0 #080b10, inset 0 2px 0 0 #242f3d, 0 0 0 2px #06090d, 3px 3px 0 0 rgba(0, 0, 0, 0.75);
+      color: #ffffff;
+      padding: 6px 14px;
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", monospace;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+      text-shadow: 2px 2px 0 #05080c;
+      white-space: nowrap;
+    }
+    .modal-box .px-back-btn {
+      position: absolute;
+      top: 15px;
+      right: 18px;
+      margin: 0 !important;
+      z-index: 12;
+      line-height: 18px;
+    }
+    .px-back-btn:hover {
+      border-color: #ffffff;
+      background: #1e2733;
+      transform: translate(-1px, -1px);
+    }
+
+    /* ESC In-Battle Pause Menu (Matches 08th MS Team White Stencil Title Style) */
+    #pause-overlay {
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(0, 0, 0, 0.22) 0px,
+          rgba(0, 0, 0, 0.22) 2px,
+          rgba(5, 8, 12, 0.72) 2px,
+          rgba(5, 8, 12, 0.72) 4px
+        );
+    }
+    .pause-box {
+      width: min(680px, 94vw);
+      padding: 16px 36px 24px;
+    }
+    .pause-menu-list {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .pause-menu-list.hidden-group { display: none; }
+    .pause-item {
+      background: transparent;
+      border: none;
+      color: #ffffff;
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: 0.24em;
+      padding: 8px 38px;
+      cursor: pointer;
+      text-shadow: 3px 3px 0 #05080c, -1px -1px 0 #05080c;
+      position: relative;
+      opacity: 0.9;
+      transition: transform 0.1s steps(2), opacity 0.1s steps(2);
+    }
+    .pause-item::before {
+      content: "▶";
+      position: absolute;
+      left: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      opacity: 0;
+      color: #ffffff;
+      font-size: 16px;
+    }
+    .pause-item:hover {
+      opacity: 1;
+      transform: scale(1.05);
+      text-shadow: 3px 3px 0 #05080c, 0 0 16px rgba(255, 255, 255, 0.55);
+    }
+    .pause-item:hover::before { opacity: 1; }
+    .pause-subpanel {
+      display: none;
+      text-align: left;
+      margin-top: 12px;
+    }
+    .pause-subpanel.open { display: block; }
+    .ctrl-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+    .ctrl-row, .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: #121821;
+      border: 2px solid #526070;
+      box-shadow: 3px 3px 0 #05080c;
+      font-size: 13px;
+      color: #dce4ee;
+    }
+    .ctrl-key {
+      display: inline-block;
+      padding: 2px 8px;
+      background: #1c2430;
+      border: 2px solid #dce4ee;
+      color: #ffffff;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      font-weight: 900;
+      box-shadow: 2px 2px 0 #05080c;
+      white-space: nowrap;
+    }
+    .setting-row .px-btn {
+      min-width: 170px;
+      border-color: #aeb8c4;
+      background: #18202c;
+      color: #ffffff;
+    }
+    .setting-row .px-btn:hover,
+    .setting-row .px-btn.active {
+      border-color: #ffffff;
+      background: #253142;
+      color: #ffffff;
+    }
+    .lang-btn-group {
+      display: flex;
+      gap: 6px;
+    }
+    .lang-btn-group .px-btn {
+      min-width: 68px;
+      padding: 5px 10px;
+      text-align: center;
+    }
+    #perf {
+      position: static;
+      display: block;
+      margin-top: 6px;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: #9fb0c2;
+      background: #0c1016;
+      border: 2px solid #455363;
+      box-shadow: none;
+      padding: 8px 10px;
+      text-align: center;
+    }
+
+    /* Hangar Showcase Overlay — Resolution-Independent Split-Screen 3D Blueprint + Pixel Dossier */
+    #hangar-ui {
+      --hs: clamp(0.42, var(--view-scale, 1), 1.65);
+      --roster-cols: 3;
+      --roster-tile: 54px;
+      position: fixed;
+      inset: 0;
+      z-index: 35;
+      pointer-events: none;
+      display: none;
+      background: linear-gradient(90deg, rgba(8, 12, 18, 0.10) 0%, rgba(8, 12, 18, 0.10) 39.5%, rgba(10, 14, 21, 0.94) 39.5%, rgba(10, 14, 21, 0.97) 100%);
+    }
+    #hangar-ui.open {
+      display: flex;
+      flex-direction: column;
+    }
+    #hangar-header {
+      height: calc(54px * var(--hs));
+      padding: 0 calc(24px * var(--hs));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(92, 118, 148, 0.45);
+      background: rgba(9, 13, 20, 0.88);
+      pointer-events: auto;
+      flex-shrink: 0;
+    }
+    #hangar-title {
+      font-size: calc(19px * var(--hs));
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      color: #f4f8ff;
+      text-shadow: 2px 2px 0 #05080c;
+    }
+    #hangar-header .px-back-btn {
+      font-size: calc(12px * var(--hs));
+      padding: calc(5px * var(--hs)) calc(14px * var(--hs));
+    }
+    #hangar-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      padding: calc(12px * var(--hs)) calc(18px * var(--hs)) calc(14px * var(--hs));
+      gap: calc(14px * var(--hs));
+    }
+    /* Left ~37.5%: Transparent 3D Viewport Frame over live WebGL Canvas */
+    #hangar-left-frame {
+      position: relative;
+      flex: 0 0 37.5%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border: 2px solid #3a4c62;
+      background:
+        linear-gradient(rgba(82, 214, 148, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(82, 214, 148, 0.05) 1px, transparent 1px);
+      background-size: calc(24px * var(--hs)) calc(24px * var(--hs));
+      pointer-events: none;
+      overflow: hidden;
+    }
+    #hangar-left-frame::before,
+    #hangar-left-frame::after {
+      content: '';
+      position: absolute;
+      inset: calc(8px * var(--hs)) calc(8px * var(--hs)) calc(46px * var(--hs)) calc(8px * var(--hs));
+      pointer-events: none;
+      border: 1px solid rgba(82, 214, 148, 0.22);
+    }
+    .hangar-vp-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: calc(12px * var(--hs)) calc(16px * var(--hs));
+      font-family: Consolas, monospace;
+      font-size: calc(11px * var(--hs));
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      z-index: 2;
+    }
+    .hangar-vp-hint {
+      color: #7cdcae;
+      text-shadow: 1px 1px 0 #05080c;
+    }
+    #hangar-demo-badge {
+      color: #ffd45c;
+      background: rgba(14, 18, 24, 0.85);
+      border: 1px solid #ffd45c;
+      padding: calc(2px * var(--hs)) calc(8px * var(--hs));
+      display: none;
+    }
+    #hangar-demo-badge.active {
+      display: inline-block;
+    }
+    .hangar-view-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-top: 2px solid #3a4c62;
+      pointer-events: auto;
+      z-index: 2;
+      background: rgba(14, 20, 28, 0.94);
+    }
+    .hangar-view-tab {
+      background: #141c26;
+      border: none;
+      border-right: 1px solid #304054;
+      color: #b0c2d6;
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", Consolas, monospace;
+      font-size: calc(13px * var(--hs));
+      font-weight: 700;
+      padding: calc(10px * var(--hs)) calc(6px * var(--hs));
+      cursor: pointer;
+      transition: background 0.14s, color 0.14s;
+    }
+    .hangar-view-tab:last-child { border-right: none; }
+    .hangar-view-tab:hover { background: #1e2a38; color: #ffffff; }
+    .hangar-view-tab.active {
+      background: #edf4fc;
+      color: #0e141c;
+    }
+    .hangar-view-tab.spin-on {
+      color: #68e0ff;
+      background: #162636;
+    }
+    /* Middle ~37.5%: Unit Info, Stats, Weapons & Actions (matches 3D Viewport width!) */
+    #hangar-dossier {
+      flex: 0 0 37.5%;
+      min-width: 0;
+      pointer-events: auto;
+      background:
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.02) 0 1px, transparent 1px 3px),
+        #0e131b;
+      border: 2px solid #3a4c62;
+      box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.65);
+      padding: calc(14px * var(--hs)) calc(16px * var(--hs));
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: calc(8px * var(--hs));
+      overflow: hidden;
+    }
+    /* Right ~25% (narrower): Categorized Unit Roster (MS / Warships / MA) with Maximized Portraits! */
+    #hangar-roster {
+      flex: 1;
+      min-width: 0;
+      pointer-events: auto;
+      background:
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.02) 0 1px, transparent 1px 3px),
+        #0c1118;
+      border: 2px solid #3a4c62;
+      box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.65);
+      padding: calc(10px * var(--hs)) calc(10px * var(--hs));
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .hangar-identity {
+      display: flex;
+      gap: calc(14px * var(--hs));
+      align-items: center;
+      padding-bottom: calc(11px * var(--hs));
+      border-bottom: 1px solid #2a3748;
+    }
+    #hangar-portrait {
+      width: calc(78px * var(--hs));
+      height: calc(78px * var(--hs));
+      object-fit: cover;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      border: 2px solid #70e094;
+      box-shadow: 0 0 0 2px #06090d, 3px 3px 0 rgba(0, 0, 0, 0.72);
+      background: #0c1016;
+      flex-shrink: 0;
+    }
+    .hangar-meta {
+      flex: 1;
+      min-width: 0;
+    }
+    #hangar-name {
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+      font-size: calc(21px * var(--hs));
+      font-weight: 900;
+      color: #f6faff;
+      text-shadow: 2px 2px 0 #06090d;
+      letter-spacing: 0.05em;
+      margin-bottom: calc(6px * var(--hs));
+    }
+    .hangar-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: calc(8px * var(--hs));
+      align-items: center;
+    }
+    #hangar-faction {
+      font-size: calc(11px * var(--hs));
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      padding: calc(2px * var(--hs)) calc(8px * var(--hs));
+      border: 1px solid #ff685c;
+      background: rgba(72, 24, 24, 0.85);
+      color: #ff9e92;
+    }
+    #hangar-faction.efsf {
+      border-color: #5cb4ff;
+      background: rgba(22, 44, 72, 0.85);
+      color: #9ad2ff;
+    }
+    #hangar-role {
+      font-size: calc(11px * var(--hs));
+      font-weight: 700;
+      padding: calc(2px * var(--hs)) calc(8px * var(--hs));
+      border: 1px solid #5288b0;
+      background: rgba(24, 38, 52, 0.85);
+      color: #9ed8ff;
+    }
+    .hangar-sec-title {
+      font-family: "Microsoft JhengHei UI", Consolas, monospace;
+      font-size: calc(12px * var(--hs));
+      font-weight: 700;
+      color: #8ca4be;
+      letter-spacing: 0.08em;
+      margin-bottom: calc(5px * var(--hs));
+    }
+    .hangar-sec-title.accent {
+      color: #ffd46c;
+    }
+    #hangar-desc {
+      font-size: calc(12.5px * var(--hs));
+      color: #d2deea;
+      line-height: 1.5;
+      margin-bottom: calc(8px * var(--hs));
+    }
+    .hangar-stats {
+      display: flex;
+      flex-direction: column;
+      gap: calc(5px * var(--hs));
+      padding-bottom: calc(10px * var(--hs));
+      border-bottom: 1px solid #2a3748;
+    }
+    .hangar-stat-row {
+      display: flex;
+      align-items: center;
+      gap: calc(10px * var(--hs));
+      font-family: Consolas, monospace;
+      font-size: calc(11px * var(--hs));
+    }
+    .hangar-stat-lbl {
+      width: calc(68px * var(--hs));
+      color: #9eb4ca;
+      font-weight: 700;
+    }
+    .hangar-stat-segs {
+      display: flex;
+      gap: calc(3px * var(--hs));
+    }
+    .hangar-stat-seg {
+      width: calc(14px * var(--hs));
+      height: calc(10px * var(--hs));
+      background: #1c2532;
+    }
+    .hangar-stat-val {
+      color: #eaf2fa;
+      font-weight: 700;
+      margin-left: calc(4px * var(--hs));
+    }
+    .hangar-wep-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: calc(9px * var(--hs));
+    }
+    .hangar-wep-btn {
+      position: relative;
+      background: #141a24;
+      border: 1.5px solid #3f5066;
+      padding: calc(8px * var(--hs)) calc(11px * var(--hs)) calc(11px * var(--hs));
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: calc(3px * var(--hs));
+      transition: border-color 0.14s, background 0.14s;
+      overflow: hidden;
+    }
+    .hangar-wep-btn:hover {
+      border-color: #9cc4e8;
+      background: #1c2534;
+    }
+    .hangar-wep-btn.playing {
+      border-color: #ffd04e;
+      background: #242c1a;
+      box-shadow: 0 0 12px rgba(255, 208, 78, 0.25);
+    }
+    .hangar-wep-btn.selected:not(.playing) {
+      border-color: #68d0ff;
+      background: #172330;
+    }
+    .hangar-wep-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: Consolas, monospace;
+      font-size: calc(10.5px * var(--hs));
+      color: #8da2ba;
+    }
+    .hangar-wep-play {
+      color: #68e0ff;
+      font-weight: 700;
+    }
+    .hangar-wep-btn.playing .hangar-wep-play {
+      color: #ffd45c;
+    }
+    .hangar-wep-name {
+      font-size: calc(13.5px * var(--hs));
+      font-weight: 700;
+      color: #e8f0fa;
+    }
+    .hangar-wep-bar {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: calc(4px * var(--hs));
+      width: 0%;
+      background: #ffd04e;
+      transition: width 0.06s linear;
+    }
+    .hangar-pose-row {
+      display: flex;
+      align-items: center;
+      gap: calc(8px * var(--hs));
+      flex-wrap: wrap;
+      padding-bottom: calc(10px * var(--hs));
+      border-bottom: 1px solid #2a3748;
+    }
+    .hangar-pose-btns {
+      display: flex;
+      gap: calc(6px * var(--hs));
+      flex-wrap: wrap;
+      flex: 1;
+    }
+    .hangar-pose-btn {
+      background: #121822;
+      border: 1px solid #3c4d62;
+      color: #b8c8da;
+      font-family: "Microsoft JhengHei UI", Consolas, monospace;
+      font-size: calc(11.5px * var(--hs));
+      font-weight: 700;
+      padding: calc(5px * var(--hs)) calc(12px * var(--hs));
+      cursor: pointer;
+    }
+    .hangar-pose-btn:hover { border-color: #8ab4dc; color: #fff; }
+    .hangar-pose-btn.active {
+      background: #1e3246;
+      border-color: #68e0ff;
+      color: #9ceeff;
+    }
+    .hangar-vehicle-note {
+      font-size: calc(12px * var(--hs));
+      color: #b4c0ce;
+      letter-spacing: 0.06em;
+      padding: calc(10px * var(--hs)) calc(12px * var(--hs));
+      background: #10161e;
+      border: 1px solid #3c4a5a;
+    }
+    .hangar-tabs {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: calc(10px * var(--hs));
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding-right: 4px;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+      scrollbar-width: thin;
+      scrollbar-color: #3a526e #0a0f16;
+    }
+    .hangar-tabs::-webkit-scrollbar {
+      width: 6px;
+    }
+    .hangar-tabs::-webkit-scrollbar-track {
+      background: #0a0f16;
+    }
+    .hangar-tabs::-webkit-scrollbar-thumb {
+      background: #3a526e;
+      border-radius: 3px;
+    }
+    .hangar-tabs::-webkit-scrollbar-thumb:hover {
+      background: #52749a;
+    }
+    .hangar-cat-group {
+      display: flex;
+      flex-direction: column;
+      gap: calc(4px * var(--hs));
+      flex-shrink: 0;
+    }
+    .hangar-cat-title {
+      font-family: "Microsoft JhengHei UI", Consolas, monospace;
+      font-size: calc(11px * var(--hs));
+      font-weight: 800;
+      color: #8fb0d0;
+      letter-spacing: 0.1em;
+      line-height: 1.25;
+      padding-bottom: calc(2px * var(--hs));
+      border-bottom: 1px solid #243244;
+    }
+    .hangar-cat-title.ea   { color: #60a5fa; border-bottom-color: rgba(96, 165, 250, 0.35); }
+    .hangar-cat-title.zaft { color: #f87171; border-bottom-color: rgba(248, 113, 113, 0.35); }
+    .hangar-cat-title.orb  { color: #fbbf24; border-bottom-color: rgba(251, 191, 36, 0.35); }
+    .hangar-cat-title.ship { color: #68d8ff; border-bottom-color: rgba(104, 216, 255, 0.35); }
+    .hangar-cat-title.ma   { color: #ffd46c; }
+    .hangar-cat-grid {
+      display: grid;
+      grid-template-columns: repeat(var(--roster-cols, 3), var(--roster-tile, 52px));
+      gap: calc(5px * var(--hs));
+      justify-content: start;
+    }
+    .hangar-thumb-btn {
+      width: var(--roster-tile, 52px);
+      height: var(--roster-tile, 52px);
+      padding: 0;
+      background: #0c1017;
+      border: 2px solid #4e92d8;
+      cursor: pointer;
+      overflow: hidden;
+      position: relative;
+      flex-shrink: 0;
+      transition: transform 0.12s, border-color 0.12s;
+    }
+    .hangar-thumb-btn.zeon { border-color: #cc4c46; }
+    .hangar-thumb-btn.orb  { border-color: #eab308; }
+    .hangar-thumb-btn.veh  { border-color: #9aa8b8; }
+    .hangar-thumb-btn.ship { border-color: #56c8e8; }
+    .map-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 18px;
+      margin: 8px 0 6px;
+    }
+    .map-card {
+      background: linear-gradient(180deg, #131c28 0%, #0a0f17 100%);
+      border: 3px solid #6b7f96;
+      box-shadow: inset 0 0 0 2px #1c2838, 4px 4px 0 rgba(0, 0, 0, 0.72);
+      padding: 28px 18px;
+      cursor: pointer;
+      text-align: center;
+      transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .map-card.space {
+      background: radial-gradient(circle at 82% 24%, rgba(122, 74, 148, 0.34), rgba(10, 14, 28, 0.96) 68%), #090d1a;
+      border-color: #5b9cf0;
+    }
+    .map-card:hover {
+      border-color: #ffd456;
+      transform: translateY(-2px);
+      box-shadow: inset 0 0 0 2px #364a64, 0 0 18px rgba(255, 212, 86, 0.25), 4px 4px 0 rgba(0, 0, 0, 0.8);
+    }
+    .map-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      padding: 2px 8px;
+      background: #1b2736;
+      border: 1px solid #6e88a4;
+      color: #a4d8ff;
+      margin-bottom: 10px;
+    }
+    .map-card.space .map-badge {
+      background: #1a1838;
+      border-color: #82aaff;
+      color: #ffd46a;
+    }
+    .map-name {
+      font-size: 22px;
+      font-weight: 900;
+      color: #ffffff;
+      letter-spacing: 0.12em;
+      margin: 0;
+      text-shadow: 2px 2px 0 #05080c;
+    }
+    .map-desc {
+      font-size: 12px;
+      line-height: 1.55;
+      color: #b8c6d6;
+    }
+    @media (max-width: 680px) { .map-grid { grid-template-columns: 1fr; gap: 12px; } }
+    .hangar-thumb-btn:hover { transform: translateY(-2px); border-color: #ffffff; }
+    .hangar-thumb-btn.active {
+      border-color: #ffd456;
+      box-shadow: 0 0 10px rgba(255, 212, 86, 0.55);
+      transform: translateY(-2px);
+    }
+    .hangar-thumb-btn img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      display: block;
+    }
+    @media (max-height: 540px), (max-width: 920px) {
+      #hangar-ui {
+        background: linear-gradient(90deg, rgba(8, 12, 18, 0.10) 0%, rgba(8, 12, 18, 0.10) 39%, rgba(10, 14, 21, 0.95) 39%, rgba(10, 14, 21, 0.97) 100%);
+      }
+      #hangar-left-frame { flex: 0 0 37%; }
+      #hangar-dossier { flex: 0 0 38%; }
+    }
+
+    /* Roguelite Upgrade Cards — Resolution-Independent Borderless 3D-Flip Pixel Tactical Supply Drop */
+    #upgrade-overlay {
+      --us: clamp(0.75, calc(var(--view-scale, 1) * 0.72), 1.65);
+      background:
+        repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.22) 0 1px, transparent 1px 3px),
+        rgba(6, 10, 16, 0.72);
+    }
+    #upgrade-overlay .modal-box {
+      width: min(calc(780px * var(--us)), 62vw);
+      padding: calc(10px * var(--us)) calc(12px * var(--us)) calc(14px * var(--us));
+      background: transparent;
+      border: none;
+      box-shadow: none;
+    }
+    #upgrade-overlay .modal-header-bar {
+      font-size: calc(22px * var(--us));
+      padding: calc(3px * var(--us)) calc(10px * var(--us));
+      margin-bottom: calc(5px * var(--us));
+      color: #f4f8ff;
+      letter-spacing: 0.14em;
+      text-shadow: 0 3px 0 #070b10, 0 0 18px rgba(130, 198, 255, 0.28);
+    }
+    #upgrade-overlay .modal-sub {
+      font-size: calc(13px * var(--us));
+      color: #ffd468;
+      margin-bottom: calc(16px * var(--us));
+      text-shadow: 0 2px 0 #070b10;
+    }
+    .card-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: calc(18px * var(--us));
+      perspective: calc(1200px * var(--us));
+    }
+    .upg-card {
+      position: relative;
+      height: min(calc(330px * var(--us)), 56vh);
+      background: transparent;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      perspective: calc(1100px * var(--us));
+      transition: transform 0.18s ease, opacity 0.22s ease;
+      --card-accent: #5cd6ff;
+    }
+    .upg-card:hover,
+    .upg-card.gp-focus {
+      transform: translateY(-6px);
+    }
+    .upg-card.chosen {
+      transform: translateY(-10px) scale(1.03);
+      z-index: 4;
+    }
+    .upg-card.chosen .upg-card-front {
+      border-color: #fff6cf;
+      box-shadow: 0 0 28px rgba(255, 232, 136, 0.85), inset 0 0 24px rgba(255, 244, 196, 0.35);
+      filter: brightness(1.28);
+    }
+    .upg-card.dismissed {
+      opacity: 0.16;
+      transform: scale(0.95);
+      pointer-events: none;
+    }
+    .upg-card-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transform: rotateY(180deg);
+      transition: transform 0.52s cubic-bezier(0.22, 0.88, 0.32, 1);
+    }
+    .upg-card.flipped .upg-card-inner {
+      transform: rotateY(0deg);
+    }
+    .upg-card-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      box-shadow: 6px 8px 0 rgba(0, 0, 0, 0.65);
+    }
+    .upg-card-back {
+      transform: rotateY(180deg);
+      background-color: #0e141e;
+      background-size: 100% 100%;
+      background-position: center;
+      image-rendering: pixelated;
+      border: 3px solid var(--card-accent);
+      overflow: hidden;
+    }
+    .upg-card-back::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px);
+      pointer-events: none;
+    }
+    .upg-card-front {
+      background:
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px),
+        #0f141d;
+      border: 3px solid var(--card-accent);
+      border-top: calc(7px * var(--us)) solid var(--card-accent);
+      padding: calc(12px * var(--us)) calc(14px * var(--us)) calc(14px * var(--us));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      overflow: hidden;
+    }
+    .upg-card-front::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -65%;
+      width: 48%;
+      background: linear-gradient(90deg, transparent, rgba(255, 250, 224, 0.36), transparent);
+      transform: skewX(-16deg);
+      pointer-events: none;
+      opacity: 0;
+    }
+    .upg-card.flipped .upg-card-front::after {
+      animation: upgGlintSweep 0.58s ease-out 0.14s forwards;
+    }
+    @keyframes upgGlintSweep {
+      0%   { left: -65%; opacity: 0.9; }
+      100% { left: 130%; opacity: 0; }
+    }
+    .upg-card:hover .upg-card-front,
+    .upg-card.gp-focus .upg-card-front {
+      background-color: #161f2d;
+      box-shadow: 0 0 18px rgba(255, 218, 120, 0.35), 6px 10px 0 rgba(0, 0, 0, 0.72);
+    }
+    .upg-top-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: calc(12px * var(--us));
+    }
+    .upg-key {
+      display: inline-block;
+      font-family: 'Consolas', 'Courier New', monospace;
+      font-size: calc(12px * var(--us));
+      font-weight: 700;
+      color: var(--card-accent);
+      background: rgba(18, 24, 34, 0.92);
+      border: 1.5px solid var(--card-accent);
+      padding: calc(2px * var(--us)) calc(8px * var(--us));
+      letter-spacing: 0.06em;
+      text-shadow: 1px 1px 0 #080b10;
+    }
+    .upg-serial {
+      font-family: 'Consolas', 'Courier New', monospace;
+      font-size: calc(11px * var(--us));
+      color: #8ea0b6;
+      letter-spacing: 0.08em;
+    }
+    .upg-icon-box {
+      width: calc(96px * var(--us));
+      height: calc(96px * var(--us));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0a0e15;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 0 16px rgba(0, 0, 0, 0.7);
+      margin-bottom: calc(10px * var(--us));
+      flex-shrink: 0;
+    }
+    .upg-icon-img {
+      width: calc(80px * var(--us));
+      height: calc(80px * var(--us));
+      object-fit: contain;
+      image-rendering: pixelated;
+    }
+    .upg-name {
+      font-size: calc(16px * var(--us));
+      font-weight: 700;
+      color: #f4f8ff;
+      margin-bottom: calc(8px * var(--us));
+      line-height: 1.25;
+      text-shadow: 2px 2px 0 #080b10;
+    }
+    .upg-desc {
+      width: 100%;
+      font-size: calc(12px * var(--us));
+      color: #dce6f2;
+      line-height: 1.5;
+      background: rgba(24, 31, 44, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: calc(7px * var(--us)) calc(9px * var(--us));
+      margin-top: auto;
+    }
+
+    /* ================= MOBILE / TABLET RESPONSIVE & TOUCH CONTROLS ================= */
+    #touch-controls {
+      --touch-action-edge: max(clamp(20px, 4.8vw, 44px), calc(env(safe-area-inset-right) * 0.5 + 9px));
+      position: fixed;
+      inset: 0;
+      z-index: 26;
+      pointer-events: none;
+      display: none;
+      touch-action: none;
+      opacity: 0.95;
+    }
+    #touch-controls.active {
+      display: block;
+    }
+    #touch-joy-zone {
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 52vw;
+      bottom: 0;
+      pointer-events: auto;
+      touch-action: none;
+    }
+    #touch-joy-base {
+      position: fixed;
+      width: clamp(86px, 23vmin, 122px);
+      height: clamp(86px, 23vmin, 122px);
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.06) 0%, rgba(16, 22, 30, 0.28) 100%);
+      border: 1.5px solid rgba(255, 255, 255, 0.42);
+      box-shadow: inset 0 0 14px rgba(255, 255, 255, 0.08), 0 0 12px rgba(0, 0, 0, 0.32);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.12s linear;
+    }
+    #touch-joy-base.visible {
+      opacity: 1;
+    }
+    #touch-joy-base::before,
+    #touch-joy-base::after {
+      content: "";
+      position: absolute;
+      border-radius: 50%;
+      inset: 14%;
+      border: 1px dashed rgba(255, 255, 255, 0.22);
+      background: transparent;
+    }
+    #touch-joy-base::after {
+      display: none;
+    }
+    #touch-joy-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 38%;
+      height: 38%;
+      margin-left: -19%;
+      margin-top: -19%;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.72), rgba(220, 232, 245, 0.34));
+      border: 1.5px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+      will-change: transform;
+    }
+    #touch-btn-pause {
+      position: fixed;
+      top: max(8px, env(safe-area-inset-top));
+      right: var(--touch-action-edge);
+      width: clamp(32px, 8.5vmin, 42px);
+      height: clamp(32px, 8.5vmin, 42px);
+      border-radius: 50%;
+      pointer-events: auto;
+      touch-action: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(14, 20, 28, 0.54);
+      border: 1.5px solid rgba(255, 255, 255, 0.48);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38);
+      color: #ffffff;
+      cursor: pointer;
+    }
+    #touch-btn-pause svg {
+      width: 50%;
+      height: 50%;
+    }
+    #touch-btn-pause:active {
+      background: rgba(255, 255, 255, 0.28);
+      border-color: #ffffff;
+      transform: scale(0.94);
+    }
+    #touch-action-pad {
+      position: fixed;
+      right: var(--touch-action-edge);
+      bottom: calc(max(var(--touch-rail-height, 0px), env(safe-area-inset-bottom)) + var(--touch-action-edge));
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: clamp(14px, 3.6vmin, 20px);
+      pointer-events: none;
+    }
+    .touch-row {
+      display: flex;
+      align-items: center;
+      gap: clamp(14px, 3.8vmin, 22px);
+      pointer-events: none;
+    }
+    .touch-row-top {
+      margin-right: 4px;
+    }
+    .touch-row-bot {
+      gap: clamp(14px, 3.8vmin, 22px);
+    }
+    .touch-btn {
+      pointer-events: auto;
+      touch-action: none;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.16), rgba(14, 20, 28, 0.50));
+      border: 1.5px solid rgba(255, 255, 255, 0.48);
+      box-shadow:
+        inset 0 0 10px rgba(255, 255, 255, 0.08),
+        0 2px 8px rgba(0, 0, 0, 0.42);
+      color: #ffffff;
+      font-family: Consolas, "Microsoft JhengHei", monospace;
+      cursor: pointer;
+      position: relative;
+      contain: layout style;
+      transition: transform 0.07s ease-out, background 0.07s ease-out, border-color 0.07s ease-out, opacity 0.1s linear;
+    }
+    .touch-btn.w-btn {
+      width: clamp(42px, 11.5vmin, 58px);
+      height: clamp(42px, 11.5vmin, 58px);
+    }
+    .touch-btn.a-btn {
+      width: clamp(54px, 14.8vmin, 76px);
+      height: clamp(54px, 14.8vmin, 76px);
+      background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.18), rgba(16, 22, 30, 0.42));
+    }
+    .touch-btn svg {
+      width: 52%;
+      height: 52%;
+      fill: none;
+      stroke: #ffffff;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+    .touch-btn.a-btn svg {
+      width: 50%;
+      height: 50%;
+    }
+    .touch-btn .t-badge {
+      position: absolute;
+      top: -3px;
+      left: -2px;
+      width: clamp(15px, 3.6vmin, 20px);
+      height: clamp(15px, 3.6vmin, 20px);
+      border-radius: 50%;
+      background: rgba(14, 19, 26, 0.78);
+      border: 1.5px solid rgba(255, 255, 255, 0.72);
+      color: #ffffff;
+      font-size: clamp(9px, 2.2vmin, 11px);
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .touch-btn .t-sub {
+      position: absolute;
+      bottom: -5px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 1px 5px;
+      border-radius: 9px;
+      background: rgba(10, 14, 20, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.42);
+      font-size: clamp(8px, 2vmin, 10px);
+      font-weight: 900;
+      color: #f4f8fc;
+      line-height: 1.2;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .touch-btn .t-sub:empty {
+      display: none;
+    }
+    .touch-btn.equipped {
+      border-color: rgba(255, 255, 255, 0.94);
+      background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.30), rgba(34, 46, 62, 0.52));
+      box-shadow:
+        inset 0 0 14px rgba(255, 255, 255, 0.22),
+        0 0 14px rgba(255, 255, 255, 0.32);
+    }
+    .touch-btn.pressed {
+      transform: scale(0.91);
+      border-color: #ffffff;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.44), rgba(45, 62, 82, 0.62));
+    }
+    .touch-btn.dimmed {
+      opacity: 0.38;
+      border-color: rgba(200, 214, 230, 0.32);
+    }
+    @keyframes spinAutoRing {
+      from { transform: rotate(0deg); }
+      to   { transform: rotate(360deg); }
+    }
+    #tbtn-w1.auto-fire {
+      border-color: #ffffff;
+      box-shadow:
+        inset 0 0 14px rgba(255, 255, 255, 0.32),
+        0 0 14px rgba(255, 255, 255, 0.45);
+    }
+    #tbtn-w1.auto-fire::after {
+      content: "";
+      position: absolute;
+      inset: -5px;
+      border-radius: 50%;
+      background: conic-gradient(
+        from 0deg,
+        rgba(255, 255, 255, 1) 0deg 85deg,
+        rgba(255, 255, 255, 0.14) 140deg 255deg,
+        rgba(255, 255, 255, 0.95) 315deg 360deg
+      );
+      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+      mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+      animation: spinAutoRing 1.05s linear infinite;
+      will-change: transform;
+      pointer-events: none;
+    }
+    #tbtn-w1.pulling {
+      transform: translateY(6px) scale(0.95);
+      border-color: #ffffff;
+    }
+    #tbtn-w1.pulling-up {
+      transform: translateY(-6px) scale(0.95);
+      border-color: #ff9c8a;
+    }
+
+    #rotate-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 24px;
+      text-align: center;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(255, 255, 255, 0.025) 0px,
+          rgba(255, 255, 255, 0.025) 2px,
+          rgba(0, 0, 0, 0) 2px,
+          rgba(0, 0, 0, 0) 4px
+        ),
+        #080c12;
+      color: #ffffff;
+    }
+    #rotate-overlay svg {
+      width: 72px;
+      height: 72px;
+      stroke: #ffffff;
+      fill: none;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      animation: rotateHint 2.2s ease-in-out infinite;
+    }
+    @keyframes rotateHint {
+      0%, 20% { transform: rotate(0deg); }
+      55%, 80% { transform: rotate(-90deg); }
+      100% { transform: rotate(0deg); }
+    }
+    .rotate-title {
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      text-shadow: 2px 2px 0 #04070b;
+    }
+    .rotate-sub {
+      font-size: 12px;
+      color: #9fb0c2;
+      letter-spacing: 0.16em;
+    }
+    @media (orientation: portrait) and (max-width: 900px) {
+      #rotate-overlay {
+        display: flex;
+      }
+    }
+
+    @media (max-width: 960px), (max-height: 540px) {
+      .modal-box,
+      #faction-overlay .modal-box,
+      .pause-box {
+        width: min(74vw, 560px);
+        max-height: none;
+        overflow: visible;
+        transform-origin: center center;
+        padding: 10px 14px 10px;
+      }
+      #unit-overlay .modal-box {
+        width: min(80vw, 640px);
+        max-height: none;
+        overflow: visible;
+        transform-origin: center center;
+        padding: 9px 12px 9px;
+      }
+      #upgrade-overlay .modal-box {
+        width: min(62vw, 540px);
+        max-height: 88dvh;
+        padding: 4px 6px 6px;
+        overflow: visible;
+      }
+      #upgrade-overlay .modal-header-bar {
+        font-size: 14px;
+        padding: 2px 8px;
+        margin-bottom: 2px;
+      }
+      #upgrade-overlay .modal-sub {
+        font-size: 10px;
+        margin-bottom: 8px;
+      }
+      #upgrade-overlay .card-row {
+        gap: 10px;
+      }
+      #upgrade-overlay .upg-card {
+        height: min(56dvh, 212px);
+      }
+      #upgrade-overlay .upg-card-front {
+        padding: 6px 7px 7px;
+        border-width: 2px;
+        border-top-width: 5px;
+      }
+      #upgrade-overlay .upg-top-row {
+        margin-bottom: 4px;
+      }
+      #upgrade-overlay .upg-key {
+        font-size: 8.5px;
+        padding: 1px 4px;
+      }
+      #upgrade-overlay .upg-serial {
+        font-size: 8px;
+      }
+      #upgrade-overlay .upg-icon-box {
+        width: 54px;
+        height: 54px;
+        margin-bottom: 5px;
+      }
+      #upgrade-overlay .upg-icon-img {
+        width: 44px;
+        height: 44px;
+      }
+      #upgrade-overlay .upg-name {
+        font-size: 11.5px;
+        margin-bottom: 4px;
+      }
+      #upgrade-overlay .upg-desc {
+        font-size: 9.5px;
+        line-height: 1.32;
+        padding: 4px 5px;
+      }
+      .modal-header-bar,
+      #upgrade-overlay .modal-header-bar {
+        font-size: 13px;
+        padding: 2px 96px;
+        margin-bottom: 8px;
+        min-height: 22px;
+        line-height: 18px;
+        letter-spacing: 0.12em;
+      }
+      .modal-sub,
+      #upgrade-overlay .modal-sub {
+        font-size: 10px;
+        margin-bottom: 8px;
+      }
+      .px-back-btn {
+        font-size: 10px;
+        padding: 3px 10px;
+        margin-top: 0;
+        line-height: 16px;
+      }
+      .modal-box .px-back-btn {
+        top: 8px;
+        right: 10px;
+      }
+      .title-clean-wrap {
+        padding: 8px;
+      }
+      .title-logo-img {
+        width: min(46vw, 340px);
+        max-height: 34dvh;
+        object-fit: contain;
+        margin-bottom: 12px;
+      }
+      .title-vertical-menu {
+        gap: 6px;
+      }
+      .title-menu-item {
+        font-size: clamp(15px, 3.8vmin, 20px);
+        padding: 3px 20px;
+        letter-spacing: 0.2em;
+      }
+      .pause-menu-list {
+        gap: 4px;
+        margin-top: 4px;
+      }
+      .pause-item {
+        font-size: clamp(14px, 3.6vmin, 18px);
+        padding: 3px 20px;
+      }
+      .emblem-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+      }
+      .emblem-card {
+        padding: 8px 8px;
+      }
+      .emblem-img {
+        width: clamp(50px, 13vmin, 72px);
+        height: clamp(50px, 13vmin, 72px);
+        margin-bottom: 6px;
+      }
+      .emblem-title {
+        font-size: 14px;
+      }
+      .emblem-sub {
+        font-size: 9px;
+      }
+      .faction-grid,
+      #unit-group-efsf,
+      #unit-group-zeon {
+        grid-template-columns: repeat(2, 1fr) !important;
+        gap: 6px;
+      }
+      .faction-card,
+      #unit-group-efsf .faction-card,
+      #unit-group-zeon .faction-card {
+        padding: 5px 8px;
+        gap: 8px;
+      }
+      .faction-portrait,
+      #unit-group-efsf .faction-portrait,
+      #unit-group-zeon .faction-portrait {
+        width: clamp(40px, 10vmin, 50px);
+        height: clamp(40px, 10vmin, 50px);
+      }
+      .faction-badge {
+        font-size: 8.5px;
+        padding: 1px 5px;
+        margin-bottom: 2px;
+      }
+      .faction-name {
+        font-size: 11.5px;
+        margin-bottom: 2px;
+      }
+      .faction-desc {
+        font-size: 9.5px;
+        line-height: 1.35;
+      }
+      .card-row {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+      .upg-card {
+        min-height: 84px;
+        padding: 8px 9px;
+      }
+      .upg-key {
+        font-size: 9.5px;
+        padding: 2px 6px;
+        margin-bottom: 6px;
+      }
+      .upg-name {
+        font-size: 12px;
+        margin-bottom: 4px;
+      }
+      .upg-desc {
+        font-size: 9.5px;
+        line-height: 1.35;
+      }
+      .ctrl-grid {
+        gap: 5px;
+        margin-bottom: 10px;
+      }
+      .setting-row, .ctrl-row {
+        padding: 4px 8px;
+        font-size: 10.5px;
+      }
+      .ctrl-key {
+        font-size: 9.5px;
+        padding: 1px 5px;
+      }
+      .setting-row .px-btn {
+        min-width: 102px;
+        padding: 3px 7px;
+        font-size: 10.5px;
+      }
+      .lang-btn-group .px-btn {
+        min-width: 44px;
+        padding: 3px 5px;
+      }
+      #perf {
+        font-size: 9.5px;
+        padding: 4px 6px;
+        margin-top: 2px;
+      }
+      #hangar-dock {
+        max-width: 96vw;
+        overflow-x: auto;
+        padding: 6px 8px 6px;
+      }
+    }
+
+    /* ================= MEGA-BOSS SCHEME B: SD GUNDAM SEPARATED HOLOGRAM CRT COMMS ================= */
+    #boss-comms {
+      position: fixed;
+      inset: 0;
+      z-index: 65;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.22s ease-out;
+      will-change: opacity;
+    }
+    #boss-comms.open {
+      opacity: 1;
+    }
+
+    /* 1. Top-Right 3D-Tilted Hologram CRT Portrait Window (Scales identically from 720p -> 1080p -> 2K -> 4K!) */
+    .comms-holo-stage {
+      position: fixed;
+      top: calc(22px * var(--ui-scale));
+      right: calc(22px * var(--ui-scale));
+      width: calc(262px * var(--ui-scale));
+      height: calc(250px * var(--ui-scale));
+      perspective: calc(720px * var(--ui-scale));
+      pointer-events: none;
+    }
+    .comms-portrait-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #090e14;
+      border: calc(2.5px * var(--ui-scale)) solid #ff9c92;
+      box-shadow:
+        0 0 calc(18px * var(--ui-scale)) rgba(232, 69, 60, 0.42),
+        inset 0 0 calc(18px * var(--ui-scale)) rgba(0, 0, 0, 0.78);
+      transform-origin: right center;
+      transform: rotateY(-13deg) translate3d(34px, 0, 0);
+      transition: transform 0.28s cubic-bezier(0.2, 0.85, 0.25, 1);
+      will-change: transform;
+      contain: layout paint;
+    }
+    #boss-comms.open .comms-portrait-wrap {
+      transform: rotateY(-13deg) translate3d(0, 0, 0);
+    }
+    #boss-comms.faction-zeon .comms-portrait-wrap {
+      border-color: #ff9c92;
+      box-shadow: 0 0 18px rgba(232, 69, 60, 0.45), inset 0 0 18px rgba(0, 0, 0, 0.78);
+    }
+    #boss-comms.faction-efsf .comms-portrait-wrap {
+      border-color: #8cc8ff;
+      box-shadow: 0 0 18px rgba(62, 158, 255, 0.45), inset 0 0 18px rgba(0, 0, 0, 0.78);
+    }
+
+    #boss-comms-img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      transform: scale(1.02);
+      will-change: transform;
+    }
+    /* Damaged (中破): Frame stays still; ONLY inner image has continuous micro-vibration */
+    #boss-comms.phase-damaged #boss-comms-img {
+      animation: commsInnerMicroShake 0.22s steps(2) infinite;
+      filter: contrast(1.08) saturate(0.92);
+    }
+    /* Retreat (大破): Frame stays still; ONLY inner image shakes violently + blurry degraded CRT signal */
+    #boss-comms.phase-retreat #boss-comms-img {
+      animation: commsInnerViolentShake 0.14s steps(2) infinite;
+      filter: contrast(1.26) brightness(0.92) saturate(0.64) blur(1.4px);
+    }
+    @keyframes commsInnerMicroShake {
+      0%   { transform: scale(1.06) translate3d(0px, 0px, 0); }
+      25%  { transform: scale(1.06) translate3d(-2px, 1.5px, 0); }
+      50%  { transform: scale(1.06) translate3d(2px, -1px, 0); }
+      75%  { transform: scale(1.06) translate3d(-1.5px, -1.5px, 0); }
+      100% { transform: scale(1.06) translate3d(1.5px, 1px, 0); }
+    }
+    @keyframes commsInnerViolentShake {
+      0%   { transform: scale(1.13) translate3d(-5px, 3px, 0); }
+      20%  { transform: scale(1.13) translate3d(6px, -4px, 0); }
+      40%  { transform: scale(1.13) translate3d(-6px, -3px, 0); }
+      60%  { transform: scale(1.13) translate3d(5px, 4px, 0); }
+      80%  { transform: scale(1.13) translate3d(-4px, 5px, 0); }
+      100% { transform: scale(1.13) translate3d(4px, -3px, 0); }
+    }
+
+    .comms-crt-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(0, 0, 0, 0.26) 0px,
+          rgba(0, 0, 0, 0.26) 1px,
+          rgba(255, 255, 255, 0.03) 1px,
+          rgba(255, 255, 255, 0.03) 3px
+        ),
+        radial-gradient(circle at 50% 45%, rgba(0, 0, 0, 0) 52%, rgba(0, 0, 0, 0.46) 100%);
+    }
+    .comms-static-noise {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(255, 255, 255, 0.22) 0px,
+          rgba(255, 255, 255, 0.22) 2px,
+          rgba(0, 0, 0, 0.35) 2px,
+          rgba(0, 0, 0, 0.35) 5px,
+          rgba(255, 255, 255, 0.0) 5px,
+          rgba(255, 255, 255, 0.0) 11px
+        );
+    }
+    #boss-comms.phase-damaged .comms-static-noise {
+      opacity: 0.16;
+      animation: commsStaticRoll 0.32s steps(3) infinite;
+    }
+    #boss-comms.phase-retreat .comms-static-noise {
+      opacity: 0.56;
+      animation: commsStaticRoll 0.12s steps(4) infinite;
+    }
+    @keyframes commsStaticRoll {
+      0%   { transform: translate3d(0, 0, 0); }
+      50%  { transform: translate3d(0, -6px, 0); }
+      100% { transform: translate3d(0, 5px, 0); }
+    }
+
+    .comms-sig {
+      position: absolute;
+      top: calc(6px * var(--ui-scale));
+      left: calc(7px * var(--ui-scale));
+      font-family: Consolas, monospace;
+      font-size: calc(10px * var(--ui-scale));
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      color: #ff9c92;
+      background: rgba(6, 10, 15, 0.76);
+      padding: calc(1px * var(--ui-scale)) calc(5px * var(--ui-scale));
+      text-shadow: 1px 1px 0 #000;
+    }
+    #boss-comms.faction-efsf .comms-sig { color: #9cd0ff; }
+    #boss-comms.phase-retreat .comms-sig {
+      color: #ff4d4d;
+      animation: commsBlinkErr 0.28s steps(2) infinite;
+    }
+    @keyframes commsBlinkErr {
+      0% { opacity: 1; }
+      50% { opacity: 0.25; }
+      100% { opacity: 1; }
+    }
+
+    /* Live Jumping Radio Voice Equalizer Bars (bottom-right of portrait) */
+    .comms-eq {
+      position: absolute;
+      right: calc(9px * var(--ui-scale));
+      bottom: calc(8px * var(--ui-scale));
+      height: calc(24px * var(--ui-scale));
+      display: flex;
+      align-items: flex-end;
+      gap: calc(3px * var(--ui-scale));
+      padding: calc(3px * var(--ui-scale)) calc(5px * var(--ui-scale));
+      background: linear-gradient(180deg, rgba(6, 10, 16, 0) 0%, rgba(6, 10, 16, 0.78) 100%);
+      pointer-events: none;
+    }
+    .comms-eq span {
+      width: calc(3.5px * var(--ui-scale));
+      height: 100%;
+      background: #f4f9ff;
+      transform-origin: bottom center;
+      transform: scaleY(0.25);
+      animation: commsEqBounce 0.48s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+    .comms-eq span:nth-child(1) { animation-duration: 0.36s; animation-delay: 0.00s; }
+    .comms-eq span:nth-child(2) { animation-duration: 0.44s; animation-delay: 0.12s; }
+    .comms-eq span:nth-child(3) { animation-duration: 0.31s; animation-delay: 0.05s; }
+    .comms-eq span:nth-child(4) { animation-duration: 0.50s; animation-delay: 0.18s; }
+    .comms-eq span:nth-child(5) { animation-duration: 0.34s; animation-delay: 0.08s; }
+    .comms-eq span:nth-child(6) { animation-duration: 0.46s; animation-delay: 0.22s; }
+    .comms-eq span:nth-child(7) { animation-duration: 0.38s; animation-delay: 0.03s; }
+    .comms-eq span:nth-child(8) { animation-duration: 0.42s; animation-delay: 0.15s; }
+    .comms-eq span:nth-child(9) { animation-duration: 0.33s; animation-delay: 0.09s; }
+    @keyframes commsEqBounce {
+      0%   { transform: scaleY(0.18); }
+      55%  { transform: scaleY(0.92); }
+      100% { transform: scaleY(0.36); }
+    }
+
+    /* 2. Bottom-Center Translucent Movie-Subtitle Strip (Resolution-Independent via --ui-scale!) */
+    .comms-sub-bar {
+      position: fixed;
+      left: 50%;
+      bottom: calc(114px * var(--ui-scale));
+      width: min(calc(820px * var(--ui-scale)), 78vw);
+      transform: translate3d(-50%, 10px, 0);
+      padding: calc(7px * var(--ui-scale)) calc(60px * var(--ui-scale)) calc(10px * var(--ui-scale));
+      background: linear-gradient(
+        90deg,
+        rgba(6, 10, 16, 0) 0%,
+        rgba(6, 10, 16, 0.78) 14%,
+        rgba(6, 10, 16, 0.78) 86%,
+        rgba(6, 10, 16, 0) 100%
+      );
+      transition: transform 0.24s ease-out;
+      will-change: transform;
+      text-align: center;
+    }
+    #boss-comms.open .comms-sub-bar {
+      transform: translate3d(-50%, 0, 0);
+    }
+    .comms-sub-head {
+      display: flex;
+      align-items: baseline;
+      gap: calc(10px * var(--ui-scale));
+      padding-bottom: calc(4px * var(--ui-scale));
+      margin-bottom: calc(6px * var(--ui-scale));
+      border-bottom: calc(1.5px * var(--ui-scale)) solid rgba(255, 168, 154, 0.68);
+      text-align: left;
+    }
+    #boss-comms.faction-efsf .comms-sub-head {
+      border-bottom-color: rgba(140, 200, 255, 0.68);
+    }
+    .comms-pilot {
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", Consolas, sans-serif;
+      font-size: calc(15px * var(--ui-scale));
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      color: #ffada4;
+      text-shadow: 1.5px 1.5px 0 #04070b, 0 0 8px rgba(0, 0, 0, 0.9);
+    }
+    #boss-comms.faction-efsf .comms-pilot { color: #9cd0ff; }
+    .comms-text {
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", "Yu Gothic", sans-serif;
+      font-size: calc(17px * var(--ui-scale));
+      font-weight: 800;
+      line-height: 1.52;
+      color: #ffffff;
+      text-shadow:
+        -1.5px 0 0 #04070b,
+         1.5px 0 0 #04070b,
+         0 -1.5px 0 #04070b,
+         0  1.5px 0 #04070b,
+         2px 2px 3px rgba(0, 0, 0, 0.95);
+      word-break: break-word;
+    }
+
+    /* Mobile Landscape Touch-Mode Layout: Portrait under Pause button, Subtitle at Bottom-Center between thumbs! */
+    #boss-comms.touch-mode .comms-holo-stage {
+      top: max(48px, calc(env(safe-area-inset-top) + 44px));
+      right: max(10px, env(safe-area-inset-right));
+      width: clamp(122px, 34vmin, 152px);
+      height: clamp(118px, 33vmin, 148px);
+      perspective: 620px;
+    }
+    #boss-comms.touch-mode .comms-portrait-wrap { border-width: 2px; }
+    #boss-comms.touch-mode .comms-sig { font-size: 8px; padding: 0 4px; top: 4px; left: 5px; }
+    #boss-comms.touch-mode .comms-eq { height: 16px; gap: 2px; right: 6px; bottom: 5px; padding: 2px 4px; }
+    #boss-comms.touch-mode .comms-eq span { width: 2.5px; }
+    #boss-comms.touch-mode .comms-sub-bar {
+      bottom: max(8px, env(safe-area-inset-bottom));
+      left: 44%;
+      width: min(470px, 56vw);
+      padding: 4px 24px 6px;
+    }
+    #boss-comms.touch-mode .comms-sub-head { padding-bottom: 2px; margin-bottom: 4px; gap: 6px; border-bottom-width: 1.5px; }
+    #boss-comms.touch-mode .comms-pilot { font-size: 11px; }
+    #boss-comms.touch-mode .comms-text { font-size: 11.5px; line-height: 1.4; }
+    /* Preload System Boot Overlay (prevents any initial layout jump & tracks 3D MS asset preload) */
+    #boot-loader {
+      position: fixed;
+      inset: 0;
+      z-index: 950;
+      background: radial-gradient(circle at 50% 45%, #121a24 0%, #070a0e 78%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: calc(14px * var(--pc-scale));
+      transition: opacity 0.36s ease;
+    }
+    #boot-loader.done {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .boot-frame {
+      width: min(calc(440px * var(--pc-scale)), 86vw);
+      padding: calc(20px * var(--pc-scale)) calc(24px * var(--pc-scale));
+      background: rgba(13, 19, 27, 0.94);
+      border: 2px solid #4c6278;
+      box-shadow: inset 0 0 0 2px #1a2430, 0 0 32px rgba(0, 0, 0, 0.85);
+      display: flex;
+      flex-direction: column;
+      gap: calc(10px * var(--pc-scale));
+    }
+    .boot-title {
+      font-size: calc(14px * var(--pc-scale));
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      color: #f0f6fc;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .boot-pct {
+      color: #ffd56b;
+      font-family: Consolas, monospace;
+      font-size: calc(15px * var(--pc-scale));
+    }
+    .boot-bar-track {
+      width: 100%;
+      height: calc(12px * var(--pc-scale));
+      background: #0a0f16;
+      border: 2px solid #3d5064;
+      padding: 2px;
+      overflow: hidden;
+    }
+    #boot-bar-fill {
+      width: 6%;
+      height: 100%;
+      background: linear-gradient(90deg, #4fa3e8 0%, #ffd56b 100%);
+      transition: width 0.14s ease-out;
+    }
+    #boot-retry {
+      margin-top: 12px; padding: 10px 20px; cursor: pointer;
+      color: #ffda85; background: #151e29; border: 1px solid currentColor;
+    }
+    .boot-status {
+      font-size: calc(11px * var(--pc-scale));
+      color: #8ea4ba;
+      letter-spacing: 0.08em;
+      min-height: 1.4em;
+    }
+    /* Gamepad / Handheld Controller Menu Focus Ring (Razer Edge / Xbox / PS) */
+    .gp-focus {
+      outline: 3px solid #ffd56b !important;
+      outline-offset: 2px;
+      box-shadow: 0 0 18px rgba(255, 213, 107, 0.55), inset 0 0 0 2px rgba(255, 232, 160, 0.35) !important;
+      transform: translateY(-2px);
+    }
+    .gp-bind-hint {
+      font-size: 11px;
+      color: #a6b8ca;
+      text-align: center;
+      margin-bottom: 10px;
+      letter-spacing: 0.04em;
+    }
+    .gp-bind-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+      margin-bottom: 12px;
+    }
+    .gp-tab-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .gp-tab-btn {
+      padding: 7px 6px;
+      background: #121a24;
+      border: 2px solid #445668;
+      color: #a8b9cc;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: border-color 0.12s, background 0.12s, color 0.12s;
+    }
+    .gp-tab-btn:hover {
+      border-color: #88a8c8;
+      color: #ffffff;
+    }
+    .gp-tab-btn.active {
+      background: #203246;
+      border-color: #ffd56b;
+      color: #ffe89e;
+      box-shadow: 0 0 10px rgba(255, 213, 107, 0.25);
+    }
+    .gp-bind-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 9px;
+      background: #131b24;
+      border: 2px solid #445668;
+      color: #dce6f0;
+      font-size: 12px;
+      font-family: inherit;
+    }
+    .gp-bind-pills {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .gp-bind-key {
+      padding: 3px 7px;
+      background: #0c1219;
+      border: 1.5px solid #63798f;
+      color: #ffd56b;
+      font-family: Consolas, monospace;
+      font-weight: 800;
+      font-size: 11px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .gp-bind-key.kb {
+      color: #82e0ff;
+      border-color: #4b7d9e;
+    }
+    .gp-bind-key:hover {
+      background: #1c2938;
+      border-color: #ffffff;
+      color: #ffffff;
+    }
+    .gp-bind-key.listening {
+      background: #3d2c0d;
+      border-color: #ffd56b;
+      color: #ffffff;
+      animation: gpBindPulse 0.7s ease-in-out infinite alternate;
+    }
+    @keyframes gpBindPulse {
+      from { box-shadow: 0 0 6px rgba(255, 213, 107, 0.35); }
+      to   { box-shadow: 0 0 16px rgba(255, 213, 107, 0.85); }
+    }
+    .gp-bind-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    /* Full-Screen Shattered Pixel-Monitor Mission Failed Overlay */
+    #gameover-overlay {
+      background: radial-gradient(ellipse at center, rgba(4, 6, 9, 0.66) 0%, rgba(2, 4, 7, 0.86) 100%);
+      overflow: hidden;
+      flex-direction: column;
+    }
+    #gameover-overlay.open {
+      animation: goBackdropIn 0.85s ease-out both;
+    }
+    @keyframes goBackdropIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+    .go-crack-layer {
+      position: absolute;
+      inset: 0;
+      background: url('./assets/portraits/gameover_crack_pixel.webp?v=1.5') center center / 100% 100% no-repeat;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      mix-blend-mode: screen;
+      opacity: 0.94;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .go-noise-layer {
+      position: absolute;
+      inset: -12px;
+      pointer-events: none;
+      z-index: 2;
+      background-image:
+        repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.24) 0px, rgba(0, 0, 0, 0.24) 1px, transparent 1px, transparent 3px),
+        radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 0),
+        radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 0);
+      background-size: 100% 3px, 14px 14px, 22px 18px;
+      background-position: 0 0, 0 0, 7px 9px;
+      animation: goNoiseShift 0.24s steps(3) infinite;
+    }
+    @keyframes goNoiseShift {
+      0%   { transform: translate(0, 0); opacity: 0.82; }
+      33%  { transform: translate(-3px, 2px); opacity: 0.95; }
+      66%  { transform: translate(3px, -2px); opacity: 0.78; }
+      100% { transform: translate(0, 0); opacity: 0.88; }
+    }
+    .go-telemetry {
+      position: absolute;
+      top: clamp(10px, 2.6vh, 22px);
+      left: clamp(14px, 2.4vw, 28px);
+      z-index: 4;
+      font-family: Consolas, monospace;
+      font-size: clamp(9px, 1.5vmin, 13px);
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: rgba(255, 108, 96, 0.88);
+      text-shadow: 2px 2px 0 #000000;
+      pointer-events: none;
+      animation: goTelBlink 1.3s steps(2) infinite;
+    }
+    @keyframes goTelBlink {
+      0%, 78% { opacity: 0.92; }
+      80%, 100% { opacity: 0.35; }
+    }
+    .go-stage {
+      position: relative;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 0 18px;
+      width: 100%;
+    }
+    .go-glitch-title {
+      position: relative;
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", "Yu Gothic UI", Consolas, sans-serif;
+      font-size: clamp(44px, 10.5vmin, 92px);
+      font-weight: 900;
+      color: #ffffff;
+      letter-spacing: 0.22em;
+      padding-left: 0.22em;
+      line-height: 1.12;
+      text-shadow: 4px 4px 0 rgba(0, 0, 0, 0.88), 0 0 22px rgba(255, 255, 255, 0.25);
+      animation: goTitleJitter 0.34s steps(2) infinite;
+    }
+    .go-glitch-title::before,
+    .go-glitch-title::after {
+      content: attr(data-text);
+      position: absolute;
+      inset: 0;
+      padding-left: 0.22em;
+      pointer-events: none;
+    }
+    .go-glitch-title::before {
+      color: rgba(70, 235, 255, 0.82);
+      z-index: -1;
+      animation: goGlitchCyan 1.7s steps(2) infinite;
+    }
+    .go-glitch-title::after {
+      color: rgba(255, 58, 72, 0.85);
+      z-index: -1;
+      animation: goGlitchRed 1.35s steps(2) infinite;
+    }
+    @keyframes goTitleJitter {
+      0%, 72%, 100% { transform: translate(0, 0); }
+      76% { transform: translate(-2px, 1px); }
+      82% { transform: translate(2.5px, -1px); }
+      88% { transform: translate(-1.5px, 0); }
+      94% { transform: translate(1.5px, 1px); }
+    }
+    @keyframes goGlitchCyan {
+      0%, 100% { transform: translate(-4px, -1px); clip-path: inset(0 0 58% 0); }
+      25% { transform: translate(-7px, 1px); clip-path: inset(28% 0 38% 0); }
+      50% { transform: translate(-3px, 0); clip-path: inset(60% 0 12% 0); }
+      75% { transform: translate(-9px, -2px); clip-path: inset(12% 0 64% 0); }
+    }
+    @keyframes goGlitchRed {
+      0%, 100% { transform: translate(4px, 1px); clip-path: inset(52% 0 8% 0); }
+      30% { transform: translate(8px, -1px); clip-path: inset(18% 0 55% 0); }
+      60% { transform: translate(3px, 2px); clip-path: inset(68% 0 4% 0); }
+      85% { transform: translate(9px, 0); clip-path: inset(36% 0 32% 0); }
+    }
+    .go-sub-en {
+      margin-top: clamp(6px, 1.4vh, 14px);
+      font-family: Consolas, monospace;
+      font-size: clamp(10px, 1.9vmin, 15px);
+      font-weight: 800;
+      letter-spacing: 0.20em;
+      color: rgba(215, 226, 238, 0.88);
+      text-shadow: 2px 2px 0 #000000;
+    }
+    .go-stats-line {
+      margin-top: clamp(4px, 1vh, 10px);
+      font-size: clamp(11px, 2vmin, 15px);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: rgba(178, 196, 214, 0.90);
+      text-shadow: 2px 2px 0 #000000;
+    }
+    .go-best-line {
+      margin-top: clamp(3px, 0.8vh, 8px);
+      font-size: clamp(10px, 1.8vmin, 13px);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: rgba(255, 214, 122, 0.92);
+      text-shadow: 2px 2px 0 #000000;
+    }
+    .go-best-line:empty {
+      display: none;
+    }
+    #webgl-lost-overlay {
+      z-index: 950;
+      background: rgba(6, 10, 16, 0.92);
+    }
+    #webgl-lost-overlay .modal-box {
+      width: min(520px, 90vw);
+      padding: 24px 28px;
+      text-align: center;
+    }
+    #webgl-lost-desc {
+      margin: 14px 0 20px;
+      font-size: clamp(12px, 2vmin, 14px);
+      line-height: 1.6;
+      color: rgba(215, 226, 238, 0.92);
+    }
+    .go-actions {
+      margin-top: clamp(22px, 6vh, 52px);
+      display: flex;
+      gap: clamp(16px, 3vw, 32px);
+      justify-content: center;
+      flex-wrap: wrap;
+      opacity: 0;
+      transform: translateY(14px);
+      pointer-events: none;
+      transition: opacity 0.85s ease-out, transform 0.85s ease-out;
+    }
+    .go-actions.ready {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .go-action-btn {
+      min-width: clamp(156px, 24vw, 240px);
+      height: clamp(42px, 7.5vmin, 56px);
+      padding: 0 22px;
+      background: rgba(18, 26, 36, 0.86);
+      border: 2.5px solid #9aa8b8;
+      box-shadow: inset 0 -3px 0 0 #080b10, inset 0 2px 0 0 #283546, 0 0 0 2px #05080c, 4px 4px 0 0 rgba(0, 0, 0, 0.82);
+      color: #ffffff;
+      font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", Consolas, sans-serif;
+      font-size: clamp(13px, 2.4vmin, 18px);
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      cursor: pointer;
+      text-shadow: 2px 2px 0 #05080c;
+      transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+    }
+    .go-action-btn.primary {
+      background: rgba(26, 38, 52, 0.92);
+      border-color: #ffffff;
+    }
+    .go-action-btn:hover,
+    .go-action-btn:active {
+      background: rgba(40, 56, 74, 0.96);
+      border-color: #ffd56b;
+      transform: translate(-1px, -1px);
+    }
+  </style>
+  <script>
+    // Compute exact --ui-scale & --pc-scale synchronously BEFORE first paint (zero startup layout jump!)
+    (function () {
+      var vw = window.visualViewport ? Math.round(window.visualViewport.width) : window.innerWidth;
+      var vh = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight;
+      var rawAspect = vw / Math.max(1, vh);
+      var cssW = rawAspect > 2.5 ? Math.floor(vh * 2.5) : vw;
+      var cssH = rawAspect < 1.15 ? Math.floor(vw / 1.15) : vh;
+      var savedTouch = 'auto';
+      try { savedTouch = window.localStorage.getItem('gundam_pixel_touch') || 'auto'; } catch (e) {}
+      var isTouch = savedTouch === 'on' || (savedTouch !== 'off' && (('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)));
+      var mobilePerf = isTouch || Math.min(vw, vh) <= 560;
+      var rawScale = Math.max(0.42, Math.min(3.2, Math.min(cssW / 1280, cssH / 720)));
+      var uiScale = mobilePerf ? rawScale : Math.max(0.52, Math.min(2.4, rawScale * 0.65));
+      var pcScale = mobilePerf ? 1.0 : Math.max(0.72, Math.min(1.9, rawScale * 0.68));
+      document.documentElement.style.setProperty('--ui-scale', uiScale.toFixed(4));
+      document.documentElement.style.setProperty('--pc-scale', pcScale.toFixed(4));
+    })();
+  </script>
+</head>
+<body>
+  <div id="boot-loader" aria-live="polite">
+    <div class="boot-frame">
+      <div class="boot-title">
+        <span>MOBILE SUIT GUNDAM // BOOT</span>
+        <span class="boot-pct" id="boot-pct">6%</span>
+      </div>
+      <div class="boot-bar-track"><div id="boot-bar-fill"></div></div>
+      <div class="boot-status" id="boot-status">SYSTEM INITIALIZING...</div>
+      <button id="boot-retry" hidden>重新載入 ↻</button>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var loader = document.getElementById('boot-loader');
+      var statusEl = document.getElementById('boot-status');
+      var dismissed = false;
+      window.__bootDismiss = function () {
+        if (dismissed || !loader) return;
+        dismissed = true;
+        loader.classList.add('done');
+        setTimeout(function () { if (loader) loader.style.display = 'none'; }, 400);
+      };
+      window.addEventListener('error', function (ev) {
+        if (window.__bootReady) return;
+        var msg = (ev && ev.message) ? ev.message : 'SCRIPT ERROR';
+        if (statusEl) { statusEl.style.color = '#ff8a80'; statusEl.textContent = 'BOOT ERROR: ' + msg; }
+      });
+      window.addEventListener('unhandledrejection', function (ev) {
+        if (window.__bootReady) return;
+        var msg = (ev && ev.reason && (ev.reason.message || String(ev.reason))) || 'PROMISE REJECTION';
+        if (statusEl) { statusEl.style.color = '#ff8a80'; statusEl.textContent = 'BOOT ERROR: ' + msg; }
+      });
+      setTimeout(function () {
+        if (!window.__bootAlive && !window.__bootReady) {
+          statusEl.textContent = '引擎尚未就緒，請檢查連線';
+          var retry = document.getElementById('boot-retry');
+          retry.onclick = function () { location.reload(); };
+          retry.hidden = false;
+        }
+      }, 15000);
+    })();
+  </script>
+  <!-- PORTRAIT ROTATE PROMPT OVERLAY (Forces Landscape on Mobile/Tablet) -->
+  <div id="rotate-overlay">
+    <svg viewBox="0 0 64 64">
+      <rect x="20" y="10" width="24" height="44" rx="4" fill="rgba(255,255,255,0.08)"/>
+      <line x1="28" y1="48" x2="36" y2="48"/>
+      <path d="M12 24 A22 22 0 0 1 22 10" stroke-dasharray="3 3" stroke-opacity="0.7"/>
+      <polyline points="11,18 12,25 19,23"/>
+    </svg>
+    <div class="rotate-title" data-i18n="rotate.title">請將裝置轉為橫向遊玩</div>
+    <div class="rotate-sub" data-i18n="rotate.sub">ROTATE DEVICE TO LANDSCAPE</div>
+  </div>
+
+  <div id="stage">
+    <canvas id="gl-canvas"></canvas>
+    <canvas id="hud-canvas"></canvas>
+    <canvas id="cockpit-canvas" aria-hidden="true"></canvas>
+  </div>
+
+  <!-- MOBILE / TABLET TOUCH CONTROLS OVERLAY (Translucent Floating Left Joystick + Fixed Right 3+2 Icon Pad) -->
+  <div id="touch-controls">
+    <div id="touch-joy-zone">
+      <div id="touch-joy-base">
+        <div id="touch-joy-knob"></div>
+      </div>
+    </div>
+    <button id="touch-btn-pause" aria-label="Pause">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="#ffffff" stroke="none">
+        <rect x="6" y="5" width="4" height="14" rx="1"/>
+        <rect x="14" y="5" width="4" height="14" rx="1"/>
+      </svg>
+    </button>
+    <div id="touch-action-pad">
+      <div class="touch-row touch-row-top">
+        <!-- [1] Primary Rifle / MG Icon -->
+        <button id="tbtn-w1" class="touch-btn w-btn equipped" aria-label="Weapon 1">
+          <span class="t-badge">1</span>
+          <svg viewBox="0 0 32 32">
+            <path d="M4 17 L9 17 L11 13 L23 13 L25 11 L29 11 L29 14 L24 14 L22 17 L16 17 L15 22 L11 22 L12 17 L4 17 Z" fill="rgba(255,255,255,0.22)"/>
+            <circle cx="17" cy="19" r="3" fill="rgba(255,255,255,0.28)"/>
+            <line x1="26" y1="8" x2="29" y2="6"/>
+            <line x1="28" y1="17" x2="30" y2="19"/>
+          </svg>
+          <span class="t-sub" id="tbtn-w1-sub">100</span>
+        </button>
+        <!-- [2] Melee Saber / Hawk Icon -->
+        <button id="tbtn-w2" class="touch-btn w-btn" aria-label="Weapon 2">
+          <span class="t-badge">2</span>
+          <svg viewBox="0 0 32 32">
+            <path d="M25 6 L13 18 L15 20 L27 8 Z" fill="rgba(255,255,255,0.35)"/>
+            <line x1="10" y1="15" x2="17" y2="22"/>
+            <line x1="6" y1="26" x2="13" y2="19" stroke-width="3"/>
+            <path d="M7 11 A12 12 0 0 1 21 5" stroke-dasharray="3 2" stroke-opacity="0.7"/>
+          </svg>
+          <span class="t-sub" id="tbtn-w2-sub"></span>
+        </button>
+        <!-- [3] Heavy Bazooka / Gouf Heat Rod Icon (dynamically swapped by JS) -->
+        <button id="tbtn-w3" class="touch-btn w-btn dimmed" aria-label="Weapon 3">
+          <span class="t-badge">3</span>
+          <svg id="tbtn-w3-icon-heavy" viewBox="0 0 32 32">
+            <path d="M5 13 L22 13 L27 11 L27 21 L22 19 L5 19 Z" fill="rgba(255,255,255,0.24)"/>
+            <line x1="11" y1="19" x2="11" y2="24"/>
+            <line x1="17" y1="19" x2="16" y2="23"/>
+            <rect x="13" y="9" width="5" height="4" fill="rgba(255,255,255,0.3)"/>
+          </svg>
+          <svg id="tbtn-w3-icon-whip" viewBox="0 0 32 32" style="display:none;">
+            <path d="M6 25 C8 17, 15 21, 16 14 C17 8, 23 11, 26 6" stroke-width="2.4"/>
+            <polygon points="27,5 22,6 25,10" fill="#ffffff" stroke="none"/>
+            <path d="M12 9 L14 6 L16 9 M19 20 L22 18 L21 22" stroke-width="1.6" stroke-opacity="0.85"/>
+          </svg>
+          <span class="t-sub" id="tbtn-w3-sub"></span>
+        </button>
+      </div>
+      <div class="touch-row touch-row-bot">
+        <!-- [SUB] Sub-Weapon: Homing Missiles / Head Vulcan Icon -->
+        <button id="tbtn-sub" class="touch-btn a-btn" aria-label="Sub Weapon">
+          <svg viewBox="0 0 36 36">
+            <path d="M26 9 L19 11 L11 19 L17 25 L25 17 Z" fill="rgba(255,255,255,0.28)"/>
+            <path d="M11 19 L7 20 L9 24 L13 21" fill="rgba(255,255,255,0.25)"/>
+            <path d="M17 25 L16 29 L12 27 L15 23" fill="rgba(255,255,255,0.25)"/>
+            <path d="M8 12 L15 5 M19 29 L28 20" stroke-width="1.6" stroke-dasharray="2 3" stroke-opacity="0.75"/>
+          </svg>
+          <span class="t-sub" id="tbtn-sub-sub">6</span>
+        </button>
+        <!-- [JUMP] Thruster Jump / Hover Icon -->
+        <button id="tbtn-jump" class="touch-btn a-btn" aria-label="Jump Boost">
+          <svg viewBox="0 0 36 36">
+            <path d="M18 7 L27 17 L22 17 L22 25 L14 25 L14 17 L9 17 Z" fill="rgba(255,255,255,0.30)"/>
+            <path d="M13 29 L15 32 M18 28 L18 33 M23 29 L21 32" stroke-width="2.2"/>
+          </svg>
+          <span class="t-sub" id="tbtn-jump-sub">100%</span>
+        </button>
+        <!-- [DASH] Quick Boost Dash Icon -->
+        <button id="tbtn-dash" class="touch-btn a-btn" aria-label="Quick Boost Dash">
+          <svg viewBox="0 0 36 36">
+            <polyline points="11,11 19,18 11,25" stroke-width="2.6"/>
+            <polyline points="19,11 27,18 19,25" stroke-width="2.6"/>
+            <line x1="6" y1="15" x2="10" y2="15" stroke-width="2" stroke-opacity="0.75"/>
+            <line x1="6" y1="21" x2="10" y2="21" stroke-width="2" stroke-opacity="0.75"/>
+          </svg>
+          <span class="t-sub" id="tbtn-dash-sub"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean Battlefield: All corner controls, key hints & perf telemetry live inside ESC Pause Menu! -->
+  <div id="top-left" class="hidden-hud" style="display:none !important;">
+    <img id="hud-portrait" alt="Unit Portrait" />
+    <div id="hud-unit-title"></div>
+    <div id="hud-unit-sub"></div>
+  </div>
+  <div id="top-right" class="hidden-hud" style="display:none !important;"></div>
+  <div id="bottom-right" class="hidden-hud" style="display:none !important;"></div>
+
+  <!-- 0. ESC IN-BATTLE PAUSE MENU (Monochrome Stencil Pixel Style) -->
+  <div id="pause-overlay" class="modal-backdrop">
+    <div class="modal-box pause-box">
+      <div class="modal-header-bar" id="pause-header">PAUSE // 戰術暫停</div>
+
+      <!-- Main Pause Options -->
+      <div class="pause-menu-list" id="pause-main-list">
+        <button id="btn-pause-resume" class="pause-item" data-i18n="pause.resume">繼續遊戲</button>
+        <button id="btn-pause-restart" class="pause-item" data-i18n="pause.restart">重新開始</button>
+        <button id="btn-pause-controls" class="pause-item" data-i18n="pause.controls">操作介紹</button>
+        <button id="btn-pause-settings" class="pause-item" data-i18n="pause.settings">環境設定</button>
+        <button id="btn-pause-menu" class="pause-item" data-i18n="pause.menu">返回主選單</button>
+      </div>
+
+      <!-- Sub-Panel: 操作介紹 -->
+      <div class="pause-subpanel" id="pause-controls-panel">
+        <div class="ctrl-grid">
+          <div class="ctrl-row"><span data-i18n="ctrl.move">移動 / 推進閃避</span><span><span class="ctrl-key">WASD</span> &nbsp; <span class="ctrl-key">SHIFT</span></span></div>
+          <div class="ctrl-row"><span data-i18n="ctrl.hover">推進制空（按住消耗推進條）</span><span class="ctrl-key" data-i18n="ctrl.hover_key">按住 SPACE</span></div>
+          <div class="ctrl-row"><span data-i18n="ctrl.primary">主射擊武裝 / 手動換彈</span><span><span class="ctrl-key">LMB</span> &nbsp; <span class="ctrl-key">R</span></span></div>
+          <div class="ctrl-row"><span data-i18n="ctrl.melee">近戰三連斬（第一刀朝滑鼠短距衝刺）</span><span><span class="ctrl-key">RMB</span></span></div>
+          <div class="ctrl-row"><span data-i18n="ctrl.special">3 號武裝（空投重裝 / 內建重武裝 / 電熱鞭）</span><span><span class="ctrl-key">E</span></span></div>
+          <div class="ctrl-row"><span data-i18n="ctrl.sub">副武裝（火神炮 / 飛彈 / 擴散光束砲 / 鐵拳）</span><span class="ctrl-key" data-i18n="ctrl.sub_key">Q</span></div>
+          <div class="ctrl-row" style="flex-direction:column;align-items:flex-start;gap:4px;"><span data-i18n="ctrl.gamepad">手把／掌機搖桿（預設自動支援）</span><span class="ctrl-key" style="font-size:11px;line-height:1.4;" data-i18n="ctrl.gamepad_key">LS移 RS瞄 X射 Y斬 R2重裝 L2副武 L1自動 R1換彈 A跳 B衝刺 R3縮放</span></div>
+          <div class="ctrl-row" style="font-size:12px;color:#aeb8c4;"><span id="hud-keys-1" data-i18n="ctrl.loadout">目前機體武裝配置</span></div>
+        </div>
+        <button id="btn-pause-ctrl-back" class="px-back-btn" data-i18n="pause.back_pause">← 返回暫停選單</button>
+      </div>
+
+      <!-- Sub-Panel: 環境設定 -->
+      <div class="pause-subpanel" id="pause-settings-panel">
+        <div class="ctrl-grid">
+          <div class="setting-row"><span data-i18n="set.lang">語言設定</span><div class="lang-btn-group"><button id="btn-lang-zh" class="px-btn active" data-lang="zh">中文</button><button id="btn-lang-ja" class="px-btn" data-lang="ja">日本語</button><button id="btn-lang-en" class="px-btn" data-lang="en">EN</button></div></div>
+          <div class="setting-row"><span data-i18n="set.touch">觸控介面</span><button id="btn-touch-mode" class="px-btn">自動</button></div>
+          <div class="setting-row"><span data-i18n="set.aim">瞄準模式</span><button id="btn-aim-mode" class="px-btn">手動（滑鼠）</button></div>
+          <div class="setting-row"><span data-i18n="set.gamepad">按鍵設定（鍵鼠／鍵盤／搖桿）</span><button id="btn-open-gp-config" class="px-btn" data-i18n="set.gamepad_btn">自訂按鍵...</button></div>
+          <div class="setting-row"><span data-i18n="set.zoom">戰場鏡頭縮放</span><button id="btn-zoom" class="px-btn">[C] 縮放 1.0×</button></div>
+          <div class="setting-row"><span data-i18n="set.light">戰場天候光影</span><button id="btn-light" class="px-btn">[G] 暖金夕陽</button></div>
+          <div class="setting-row"><span data-i18n="set.fullscreen">全螢幕顯示</span><button id="btn-fullscreen" class="px-btn">OFF</button></div>
+          <div class="setting-row"><span data-i18n="set.mute">戰鬥音效開關</span><button id="btn-mute" class="px-btn">[M] 音效 ON</button></div>
+          <div id="perf">FPS: -- | FBO: 800×450 | GRASS: 64,000</div>
+        </div>
+        <button id="btn-pause-set-back" class="px-back-btn" data-i18n="pause.back_pause">← 返回暫停選單</button>
+      </div>
+
+      <!-- Sub-Panel: 3-Mode Key Bindings (Mouse+KB Manual / Keyboard Semi-Auto / Gamepad Semi-Auto) -->
+      <div class="pause-subpanel" id="pause-gamepad-panel">
+        <div class="gp-tab-bar">
+          <button type="button" id="btn-bind-tab-km" class="gp-tab-btn active" data-i18n="gp.tab.km">🖱 鍵鼠（手動）</button>
+          <button type="button" id="btn-bind-tab-kb" class="gp-tab-btn" data-i18n="gp.tab.kb">⌨ 鍵盤（半自動）</button>
+          <button type="button" id="btn-bind-tab-pad" class="gp-tab-btn" data-i18n="gp.tab.pad">🎮 搖桿（半自動）</button>
+        </div>
+        <div class="gp-bind-hint" id="gp-bind-hint" data-i18n="gp.hint">點選任一項目後，直接按下對應按鍵即完成設定（重複自動互換，ESC 取消）</div>
+        <div class="gp-bind-grid" id="gp-bind-grid"></div>
+        <div class="gp-bind-actions">
+          <button id="btn-gp-reset" class="px-btn" data-i18n="gp.reset">恢復預設按鍵</button>
+        </div>
+        <button id="btn-pause-gp-back" class="px-back-btn" data-i18n="gp.back_set">← 返回環境設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. TITLE / MAIN MENU OVERLAY (Official 08th MS Team Logo + Matching White Stencil Vertical Menu) -->
+  <div id="title-overlay" class="modal-backdrop open">
+    <div class="title-clean-wrap">
+      <img class="title-logo-img" src="./assets/portraits/title_logo_seed.png" alt="機動戦士ガンダムSEED MOBILE SUIT GUNDAM SEED" />
+      <div class="title-vertical-menu">
+        <button id="btn-start-play" class="title-menu-item" data-i18n="menu.start">開始遊戲</button>
+        <button id="btn-open-settings" class="title-menu-item" data-i18n="menu.settings">環境設定</button>
+        <button id="btn-open-hangar" class="title-menu-item" data-i18n="menu.hangar">機體展示庫</button>
+      </div>
+    </div>
+    <div id="title-best-record" class="title-best-record"></div>
+    <div id="title-version-stamp">V1.9.1 · 2026-12-23</div>
+  </div>
+
+  <!-- 2.0 MAP / THEATER SELECT OVERLAY (Clean Map Names Only) -->
+  <div id="map-overlay" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-header-bar" data-i18n="map.header">選擇地圖</div>
+      <div class="map-grid">
+        <div class="map-card" id="choose-map-ruins">
+          <div class="map-name" data-i18n="map.ruins.name">廢墟都市戰線</div>
+        </div>
+        <div class="map-card space" id="choose-map-abaoaqu">
+          <div class="map-name" data-i18n="map.abaoaqu.name">阿・巴瓦・庫</div>
+        </div>
+      </div>
+      <button id="btn-map-back" class="px-back-btn" data-i18n="map.back">← 返回首頁</button>
+    </div>
+  </div>
+
+  <!-- 2A. FACTION SELECT OVERLAY (3 Factions: Earth Alliance / ZAFT / Three Ships Alliance (Orb)) -->
+  <div id="faction-overlay" class="modal-backdrop">
+    <div class="modal-box" style="width:min(1080px,95vw);">
+      <div class="modal-header-bar" data-i18n="faction.header">選擇陣營</div>
+      <div class="emblem-grid" style="grid-template-columns:repeat(3,1fr);gap:18px;">
+        <div class="emblem-card" id="choose-faction-ea">
+          <img id="emblem-ea-img" class="emblem-img" style="width:100%;max-width:260px;height:162px;" alt="Earth Alliance Emblem" />
+          <div class="emblem-title" data-i18n="faction.ea">地球聯合軍</div>
+          <div class="emblem-sub">聯合 · 攻擊／瘟神／侵略／禁斷／漆黑攻擊（13機）</div>
+        </div>
+        <div class="emblem-card" id="choose-faction-zaft">
+          <img id="emblem-zaft-img" class="emblem-img" style="width:100%;max-width:260px;height:162px;" alt="ZAFT Emblem" />
+          <div class="emblem-title" data-i18n="faction.zaft">札夫特</div>
+          <div class="emblem-sub">ZAFT · 神意／神盾／決鬥／暴風／電擊／觀星者（23機）</div>
+        </div>
+        <div class="emblem-card" id="choose-faction-orb">
+          <img id="emblem-orb-img" class="emblem-img" style="width:100%;max-width:260px;height:162px;" alt="Three Ships Alliance Emblem" />
+          <div class="emblem-title" data-i18n="faction.orb">三艦同盟（歐普）</div>
+          <div class="emblem-sub">歐普 · 自由／正義／流星裝備／穆翔翼／M1異端（6機）</div>
+        </div>
+      </div>
+      <button id="btn-faction-back" class="px-back-btn" data-i18n="faction.back">← 返回首頁</button>
+    </div>
+  </div>
+
+  <!-- 2B. UNIT SELECT OVERLAY (Dynamic SEED + STARGAZER Roster with Grade Filter) -->
+  <div id="unit-overlay" class="modal-backdrop">
+    <div class="modal-box" style="width:min(1120px,calc(95vw / var(--pc-scale)));">
+      <div class="modal-header-bar" id="unit-select-title" data-i18n="unit.header">選擇出擊機體</div>
+      <div id="unit-tier-filter" style="display:flex;gap:8px;justify-content:center;margin:0 0 12px;flex-wrap:wrap;">
+        <button type="button" class="px-btn active" data-tier="ALL">全部</button>
+        <button type="button" class="px-btn" data-tier="S">S 級</button>
+        <button type="button" class="px-btn" data-tier="A">A 級</button>
+        <button type="button" class="px-btn" data-tier="B">B 級</button>
+        <button type="button" class="px-btn" data-tier="C">C 級</button>
+      </div>
+      <div class="faction-grid" id="unit-grid-dynamic" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin:0 0 12px;"></div>
+      <button id="btn-unit-back" class="px-back-btn" data-i18n="unit.back">← 返回選擇陣營</button>
+    </div>
+  </div>
+
+  <!-- 3. LIVE 3D PIXEL MECHA SHOWCASE HANGAR (Split-Screen 3D Blueprint Viewport + Simplified Pixel Dossier) -->
+  <div id="hangar-ui">
+    <div id="hangar-header">
+      <div id="hangar-title" data-i18n="hangar.header">MS HANGAR // 機體展示庫</div>
+      <button id="btn-hangar-back" class="px-back-btn" data-i18n="hangar.back">← 返回首頁</button>
+    </div>
+
+    <div id="hangar-body">
+      <!-- Left: Transparent 3D Turntable Blueprint Frame -->
+      <div id="hangar-left-frame">
+        <div class="hangar-vp-top">
+          <span class="hangar-vp-hint" data-i18n="hangar.vp_hint">▸ 3D HANGAR // 拖曳旋轉 · 滾輪縮放</span>
+          <span id="hangar-demo-badge">▶ 3.0s</span>
+        </div>
+        <div class="hangar-view-tabs">
+          <button id="btn-hangar-front" class="hangar-view-tab" data-i18n="hangar.view.front">正面視角</button>
+          <button id="btn-hangar-backview" class="hangar-view-tab" data-i18n="hangar.view.back">背面視角</button>
+          <button id="btn-hangar-spin" class="hangar-view-tab spin-on">⟳ 自動旋轉</button>
+        </div>
+      </div>
+
+      <!-- Middle: Simplified Pixel Military Dossier (Specs + Weapons + Actions) -->
+      <div id="hangar-dossier">
+        <div class="hangar-identity">
+          <img id="hangar-portrait" alt="Showcase Portrait" />
+          <div class="hangar-meta">
+            <div id="hangar-name">MS-06J 陸戰型薩克 II</div>
+            <div class="hangar-badges">
+              <div id="hangar-faction">PRINCIPALITY OF ZEON</div>
+              <div id="hangar-role">可操控主力 MS</div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="hangar-sec-title" data-i18n="hangar.sec.info">▸ 機體資料</div>
+          <div id="hangar-desc"></div>
+          <div class="hangar-stats" id="hangar-stats"></div>
+        </div>
+
+        <div id="hangar-weapon-row">
+          <div class="hangar-sec-title accent" id="hangar-weapon-label" data-i18n="hangar.sec.weapons">▸ 武裝演示</div>
+          <div class="hangar-wep-grid" id="hangar-weapon-list"></div>
+        </div>
+
+        <div class="hangar-pose-row" id="hangar-action-row" style="border-bottom:none;padding-bottom:0;">
+          <span class="hangar-sec-title" style="margin:0;" data-i18n="hangar.sec.poses">▸ 動作</span>
+          <div class="hangar-pose-btns" id="hangar-action-list"></div>
+        </div>
+
+        <div class="hangar-vehicle-note" id="hangar-vehicle-note" style="display:none;" data-i18n="hangar.vehicle_note">
+          裝甲載具展示模式 // 按住滑鼠左鍵左右拖曳即可 360° 旋轉檢視細節
+        </div>
+      </div>
+
+      <!-- Right: Categorized Unit Selector (MS / Warships / MA) -->
+      <div id="hangar-roster">
+        <div class="hangar-tabs" id="hangar-tabs"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. ROGUELITE WAVE SUPPLY DROP MODAL -->
+  <div id="upgrade-overlay" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-header-bar" id="upg-title">WAVE 1 突破 // 野戰補給空投</div>
+      <div class="modal-sub" id="upg-sub">選擇一項改裝強化（點擊卡片或按 Z / X / V），立即迎接下一波強襲！</div>
+      <div class="card-row" id="upg-cards"></div>
+    </div>
+  </div>
+
+  <!-- 5. MISSION FAILED FULL-SCREEN SHATTERED PIXEL-MONITOR OVERLAY -->
+  <div id="gameover-overlay" class="modal-backdrop">
+    <div class="go-crack-layer" aria-hidden="true"></div>
+    <div class="go-noise-layer" aria-hidden="true"></div>
+    <div class="go-telemetry" aria-hidden="true">CAM-01 // SIGNAL LOST · MAIN MONITOR DAMAGED</div>
+    <div class="go-stage">
+      <div class="go-glitch-title" id="go-title" data-text="任務失敗">任務失敗</div>
+      <div class="go-sub-en" id="go-sub">MISSION FAILED // MS UNIT DESTROYED</div>
+      <div class="go-stats-line" id="go-stats">到達波次：WAVE 1 · 擊破敵軍：0</div>
+      <div class="go-best-line" id="go-best"></div>
+      <div class="go-actions" id="go-actions">
+        <button id="btn-retry" class="go-action-btn primary" data-i18n="go.retry">重新開始</button>
+        <button id="btn-go-menu" class="go-action-btn" data-i18n="go.menu">返回主選單</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5B. WEBGL2 CONTEXT LOST RECOVERY OVERLAY -->
+  <div id="webgl-lost-overlay" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-header-bar" id="webgl-lost-title" data-i18n="webgl.lost_title">繪圖裝置連線中斷</div>
+      <div id="webgl-lost-desc" data-i18n="webgl.lost_desc">瀏覽器暫時釋放了 WebGL2 顯示資源（常見於切換分頁或系統休眠後）。您的最佳戰績與設定已自動保存。</div>
+      <button id="btn-webgl-reload" class="px-btn" data-i18n="webgl.reload">重新載入戰場</button>
+    </div>
+  </div>
+
+  <!-- 6. MEGA-BOSS IN-BATTLE SCHEME B: 3D HOLOGRAM CRT PORTRAIT + BOTTOM SUBTITLE -->
+  <div id="boss-comms" aria-live="polite">
+    <div class="comms-holo-stage">
+      <div class="comms-portrait-wrap">
+        <img id="boss-comms-img" alt="Boss Pilot Portrait" />
+        <div class="comms-crt-overlay"></div>
+        <div class="comms-static-noise"></div>
+        <div class="comms-sig" id="boss-comms-sig">REC ●</div>
+        <div class="comms-eq" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+    </div>
+    <div class="comms-sub-bar">
+      <div class="comms-sub-head">
+        <span class="comms-pilot" id="boss-comms-pilot">夏亞・阿茲納布爾</span>
+      </div>
+      <div class="comms-text" id="boss-comms-text"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/game.js?v=1.9.1"></script>
+</body>
+</html>

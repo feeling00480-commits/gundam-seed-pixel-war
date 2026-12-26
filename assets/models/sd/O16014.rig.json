@@ -1,0 +1,225 @@
+{
+  "code": "O16014",
+  "sourceFile": "O16014.model.glb",
+  "rigType": "sd_animated",
+  "isNonHumanoid": true,
+  "scale": 1.5,
+  "sdModelScale": 0.0506,
+  "groundY": -0.0593,
+  "centerX": -0.0253,
+  "centerZ": 2.1952,
+  "headCenter": [
+    0,
+    12.4692,
+    0
+  ],
+  "headRadius": 18.3466,
+  "bounds": {
+    "min": [
+      -11.8121,
+      0,
+      -16.3809
+    ],
+    "max": [
+      11.8121,
+      24.9385,
+      16.3809
+    ]
+  },
+  "actions": {
+    "idle": {
+      "clip": "wait_01",
+      "loop": true,
+      "speed": 1
+    },
+    "run": {
+      "clip": "run_forward",
+      "loop": true,
+      "speed": 1.2625
+    },
+    "runB": {
+      "clip": "run_backward",
+      "loop": true,
+      "speed": 1.2625
+    },
+    "runL": {
+      "clip": "run_left",
+      "loop": true,
+      "speed": 1.2625
+    },
+    "runR": {
+      "clip": "run_right",
+      "loop": true,
+      "speed": 1.2625
+    },
+    "boost": {
+      "clip": "boost_forward_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostB": {
+      "clip": "boost_backward_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostL": {
+      "clip": "boost_left_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostR": {
+      "clip": "boost_right_02",
+      "loop": true,
+      "speed": 1
+    },
+    "air": {
+      "clip": "jump_02",
+      "loop": true,
+      "speed": 1
+    },
+    "land": {
+      "clip": "jump_03",
+      "loop": false,
+      "speed": 1.64
+    },
+    "hurt": {
+      "clip": "hurt_melee",
+      "loop": false,
+      "speed": 1
+    },
+    "down": {
+      "clip": "knockdown",
+      "loop": false,
+      "speed": 1
+    },
+    "melee1": {
+      "clip": "atk01_dash03",
+      "loop": false,
+      "speed": 1
+    },
+    "melee2": {
+      "clip": "atk01_stay01",
+      "loop": false,
+      "speed": 1
+    },
+    "melee3": {
+      "clip": "atk01_dash03",
+      "loop": false,
+      "speed": 1
+    },
+    "meleeDash": {
+      "clip": "atk01_dash03",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot1": {
+      "clip": "atk02_stay",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot1Run": {
+      "clip": "atk02_run_forward",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot1RunB": {
+      "clip": "atk02_run_backward",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot1RunL": {
+      "clip": "atk02_run_left",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot1RunR": {
+      "clip": "atk02_run_right",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot1Dash": {
+      "clip": "atk02_dash_forward",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot1Air": {
+      "clip": "atk02_jump",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot3": {
+      "clip": "atk04_stay",
+      "loop": false,
+      "speed": 1.7
+    },
+    "shoot3Run": {
+      "clip": "atk04_stay",
+      "loop": false,
+      "speed": 1.7
+    },
+    "shoot3Dash": {
+      "clip": "atk04_stay",
+      "loop": false,
+      "speed": 1.7
+    },
+    "shoot3Air": {
+      "clip": "atk04_jump",
+      "loop": false,
+      "speed": 1.7
+    }
+  },
+  "weaponParts": {
+    "slot1Hide": [],
+    "slot2Hide": [],
+    "slot3Hide": [],
+    "alwaysHide": []
+  },
+  "muzzleNodes": {
+    "slot1": "machine gun",
+    "slot1List": [
+      "machine gun"
+    ],
+    "slot1FireTime": 0.1667,
+    "slot3": "bazooka01",
+    "slot3List": [
+      "bazooka01",
+      "bazooka02",
+      "bazooka03",
+      "bazooka04"
+    ],
+    "slot3FireTime": 1,
+    "saber": null
+  },
+  "swordLights": {
+    "nodes": [],
+    "length": 8.4,
+    "color": [
+      1,
+      0.34,
+      0.72
+    ],
+    "texture": ""
+  },
+  "projectiles": {
+    "slot1": null,
+    "slot3": {
+      "mesh": "0435",
+      "scale": 10
+    },
+    "funnel": null
+  },
+  "beamColors": {
+    "slot1": [
+      1,
+      0.36,
+      0.76
+    ],
+    "slot3": [
+      1,
+      0.7,
+      0.5
+    ]
+  },
+  "clipsCopied": 24,
+  "totalTris": 3966
+}

@@ -1,0 +1,233 @@
+{
+  "code": "O16042",
+  "sourceFile": "O16042.model.glb",
+  "rigType": "sd_animated",
+  "isNonHumanoid": false,
+  "scale": 1.5,
+  "sdModelScale": 0.0506,
+  "groundY": 0.0226,
+  "centerX": -1.2386,
+  "centerZ": 0,
+  "headCenter": [
+    2.1449,
+    16.9266,
+    -1.4792
+  ],
+  "headRadius": 12.8407,
+  "bounds": {
+    "min": [
+      -16.7384,
+      0,
+      -14.4673
+    ],
+    "max": [
+      16.7384,
+      26.4054,
+      20.6774
+    ]
+  },
+  "actions": {
+    "idle": {
+      "clip": "wait_01",
+      "loop": true,
+      "speed": 1
+    },
+    "run": {
+      "clip": "run_forward",
+      "loop": true,
+      "speed": 1.1208
+    },
+    "runB": {
+      "clip": "run_backward",
+      "loop": true,
+      "speed": 1.1208
+    },
+    "runL": {
+      "clip": "run_left",
+      "loop": true,
+      "speed": 1.1208
+    },
+    "runR": {
+      "clip": "run_right",
+      "loop": true,
+      "speed": 1.1208
+    },
+    "boost": {
+      "clip": "boost_forward_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostB": {
+      "clip": "boost_backward_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostL": {
+      "clip": "boost_left_02",
+      "loop": true,
+      "speed": 1
+    },
+    "boostR": {
+      "clip": "boost_right_02",
+      "loop": true,
+      "speed": 1
+    },
+    "air": {
+      "clip": "jump_02",
+      "loop": true,
+      "speed": 1
+    },
+    "land": {
+      "clip": "jump_03",
+      "loop": false,
+      "speed": 2.04
+    },
+    "hurt": {
+      "clip": "hurt_melee",
+      "loop": false,
+      "speed": 1
+    },
+    "down": {
+      "clip": "knockdown",
+      "loop": false,
+      "speed": 1
+    },
+    "melee1": {
+      "clip": "atk01_stay01",
+      "loop": false,
+      "speed": 1
+    },
+    "melee2": {
+      "clip": "atk01_stay01",
+      "loop": false,
+      "speed": 1
+    },
+    "melee3": {
+      "clip": "atk01_stay01",
+      "loop": false,
+      "speed": 1
+    },
+    "meleeDash": {
+      "clip": "atk01_stay01",
+      "loop": false,
+      "speed": 1
+    },
+    "shoot1": {
+      "clip": "atk03_stay",
+      "loop": false,
+      "speed": 2.5
+    },
+    "shoot1Run": {
+      "clip": "atk03_run_forward",
+      "loop": false,
+      "speed": 2.5
+    },
+    "shoot1RunB": {
+      "clip": "atk03_run_backward",
+      "loop": false,
+      "speed": 2.5
+    },
+    "shoot1RunL": {
+      "clip": "atk03_run_left",
+      "loop": false,
+      "speed": 2.5
+    },
+    "shoot1RunR": {
+      "clip": "atk03_run_right",
+      "loop": false,
+      "speed": 2.5
+    },
+    "shoot1Dash": {
+      "clip": "atk03_dash_forward",
+      "loop": false,
+      "speed": 2.5
+    },
+    "shoot1Air": {
+      "clip": "atk03_jump",
+      "loop": false,
+      "speed": 2.5
+    },
+    "shoot3": {
+      "clip": "atk02_stay",
+      "loop": false,
+      "speed": 1.3
+    },
+    "shoot3Run": {
+      "clip": "atk02_stay",
+      "loop": false,
+      "speed": 1.3
+    },
+    "shoot3Dash": {
+      "clip": "atk02_stay",
+      "loop": false,
+      "speed": 1.3
+    },
+    "shoot3Air": {
+      "clip": "atk02_jump",
+      "loop": false,
+      "speed": 1.3
+    }
+  },
+  "weaponParts": {
+    "slot1Hide": [],
+    "slot2Hide": [],
+    "slot3Hide": [],
+    "alwaysHide": []
+  },
+  "muzzleNodes": {
+    "slot1": "MG03",
+    "slot1List": [
+      "MG03",
+      "MG01",
+      "MG02",
+      "MG04"
+    ],
+    "slot1FireTime": 0.2,
+    "slot3": "missile_01",
+    "slot3List": [
+      "missile_01",
+      "missile_02",
+      "missile_03",
+      "missile_04",
+      "missile_05",
+      "missile_06"
+    ],
+    "slot3FireTime": 0.1667,
+    "saber": "BipR03"
+  },
+  "swordLights": {
+    "nodes": [],
+    "length": 8.4,
+    "color": [
+      1,
+      0.34,
+      0.72
+    ],
+    "texture": ""
+  },
+  "projectiles": {
+    "slot1": {
+      "mesh": "4262",
+      "scale": 11
+    },
+    "slot3": {
+      "mesh": "1312",
+      "scale": 10
+    },
+    "funnel": null
+  },
+  "beamColors": {
+    "slot1": [
+      1,
+      0.7,
+      0.5
+    ],
+    "slot3": [
+      1,
+      0.7,
+      0.5
+    ]
+  },
+  "clipsCopied": 23,
+  "totalTris": 4096
+}
