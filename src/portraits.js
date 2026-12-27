@@ -1,7 +1,7 @@
 // Retro Pixel-Art Portrait & 3D Bust-Up Snapshot Loader
 // - Loads real 3D head+shoulders snapshot PNGs for all 62 SD SEED units (with procedural fallback)
 // - Loads Bayer-dithered warship portraits and procedural 3-faction emblems
-import { PLAYABLE_UNITS, SD_UNIT_LIST } from './data/config.js';
+import { PLAYABLE_UNITS, SD_UNIT_LIST } from './data/config.js?v=2.2';
 
 const BAYER4 = [
    0,  8,  2, 10,
@@ -27,7 +27,7 @@ const FACTION_EMBLEM_URLS = {
 const SD_PORTRAIT_URLS = Object.fromEntries(
   SD_UNIT_LIST.flatMap((u) => {
     const pKey = u.portraitKey || u.id;
-    const url = `./assets/portraits/sd/${pKey}.png`;
+    const url = `./assets/portraits/sd/${pKey}.png?v=2.0`;
     return pKey !== u.id ? [[u.id, url], [pKey, url]] : [[u.id, url]];
   })
 );

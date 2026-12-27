@@ -24,7 +24,7 @@ import {
   generateRuinedCityMap, buildGrassFieldData, buildRuinedStructures,
   generateDesertMap, generateOnogoroMap, buildDesertStructures, buildOnogoroStructures,
 } from './assets_city.js?v=2.0';
-import { loadPixelPortraits, getPixelPortrait, getPortraitDataUrl } from './portraits.js?v=1.9';
+import { loadPixelPortraits, getPixelPortrait, getPortraitDataUrl } from './portraits.js?v=2.0';
 import { createModelLoader } from './model_loader.js?v=2.5';
 import {
   swapRemoveAt, createPool,
