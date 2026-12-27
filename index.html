@@ -2114,6 +2114,16 @@
       border-color: #8cc8ff;
       box-shadow: 0 0 18px rgba(62, 158, 255, 0.45), inset 0 0 18px rgba(0, 0, 0, 0.78);
     }
+    #boss-comms.faction-justice .comms-portrait-wrap {
+      background: radial-gradient(circle at 50% 35%, #3c1226 0%, #160610 72%, #080206 100%);
+      border-color: #ff78a8;
+      box-shadow: 0 0 18px rgba(255, 92, 152, 0.45), inset 0 0 18px rgba(0, 0, 0, 0.78);
+    }
+    #boss-comms.faction-zaft .comms-portrait-wrap {
+      background: radial-gradient(circle at 50% 35%, #3d1418 0%, #160709 72%, #080203 100%);
+      border-color: #ff7878;
+      box-shadow: 0 0 18px rgba(248, 92, 92, 0.45), inset 0 0 18px rgba(0, 0, 0, 0.78);
+    }
 
     #boss-comms-img {
       width: 100%;
@@ -2209,6 +2219,8 @@
       text-shadow: 1px 1px 0 #000;
     }
     #boss-comms.faction-efsf .comms-sig { color: #9cd0ff; }
+    #boss-comms.faction-justice .comms-sig { color: #ff9ec2; }
+    #boss-comms.faction-zaft .comms-sig { color: #ffa0a0; }
     #boss-comms.phase-retreat .comms-sig {
       color: #ff4d4d;
       animation: commsBlinkErr 0.28s steps(2) infinite;
@@ -2290,6 +2302,12 @@
     #boss-comms.faction-efsf .comms-sub-head {
       border-bottom-color: rgba(140, 200, 255, 0.68);
     }
+    #boss-comms.faction-justice .comms-sub-head {
+      border-bottom-color: rgba(255, 120, 168, 0.68);
+    }
+    #boss-comms.faction-zaft .comms-sub-head {
+      border-bottom-color: rgba(255, 120, 120, 0.68);
+    }
     .comms-pilot {
       font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", Consolas, sans-serif;
       font-size: calc(15px * var(--ui-scale));
@@ -2299,6 +2317,8 @@
       text-shadow: 1.5px 1.5px 0 #04070b, 0 0 8px rgba(0, 0, 0, 0.9);
     }
     #boss-comms.faction-efsf .comms-pilot { color: #9cd0ff; }
+    #boss-comms.faction-justice .comms-pilot { color: #ff9ec2; }
+    #boss-comms.faction-zaft .comms-pilot { color: #ffa0a0; }
     .comms-text {
       font-family: "Microsoft JhengHei UI", "Microsoft JhengHei", "Yu Gothic", sans-serif;
       font-size: calc(17px * var(--ui-scale));
@@ -2324,6 +2344,12 @@
     }
     #boss-comms.faction-zeon #boss-comms-text.typing::after {
       color: #ff9cc8;
+    }
+    #boss-comms.faction-justice #boss-comms-text.typing::after {
+      color: #ff9ec2;
+    }
+    #boss-comms.faction-zaft #boss-comms-text.typing::after {
+      color: #ffa0a0;
     }
     @keyframes commsCursorBlink {
       0% { opacity: 1; }
@@ -3169,6 +3195,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/game.js?v=1.9.9"></script>
+  <script type="module" src="./src/game.js?v=2.0.0"></script>
 </body>
 </html>

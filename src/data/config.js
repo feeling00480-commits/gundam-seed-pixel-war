@@ -366,7 +366,7 @@ export const BOSS_META = Object.fromEntries(
       portraitKey: u.portraitKey || u.id,
       hpMult: u.tier === 'S' ? 1.15 : u.tier === 'A' ? 1.00 : 0.85,
       spd: u.tier === 'S' ? 112 : u.tier === 'A' ? 96 : 82,
-      isMegaBoss: u.id === 'O16022' || u.id === 'O15019',
+      isMegaBoss: u.id === 'O16022' || u.id === 'O15019' || u.id === 'O15071' || u.id === 'O15067' || u.id === 'O15070',
     },
   ])
 );
@@ -391,9 +391,16 @@ export const PILOT_COMMS_URLS = {
   kira_intro: './assets/portraits/pilot_kira_intro.webp?v=2.0',
   kira_damaged: './assets/portraits/pilot_kira_damaged.webp?v=2.0',
   kira_retreat: './assets/portraits/pilot_kira_damaged.webp?v=2.0',
+  athrun_intro: './assets/portraits/pilot_athrun_intro.webp?v=2.1',
+  athrun_damaged: './assets/portraits/pilot_athrun_damaged.webp?v=2.1',
+  athrun_retreat: './assets/portraits/pilot_athrun_damaged.webp?v=2.1',
   creuset_intro: './assets/portraits/pilot_creuset_intro.webp?v=2.0',
   creuset_damaged: './assets/portraits/pilot_creuset_damaged.webp?v=2.0',
   creuset_retreat: './assets/portraits/pilot_creuset_damaged.webp?v=2.0',
+  ea_pilot_intro: './assets/portraits/pilot_ea_intro.webp?v=2.1',
+  ea_pilot_retreat: './assets/portraits/pilot_ea_damaged.webp?v=2.1',
+  zaft_pilot_intro: './assets/portraits/pilot_zaft_intro.webp?v=2.1',
+  zaft_pilot_retreat: './assets/portraits/pilot_zaft_damaged.webp?v=2.1',
 };
 
 // High-detail transparent titanium-silver weapon blueprint icons for V5 Cockpit HUD

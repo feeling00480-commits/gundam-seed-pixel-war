@@ -25,7 +25,7 @@ import {
   generateDesertMap, generateOnogoroMap, buildDesertStructures, buildOnogoroStructures,
 } from './assets_city.js?v=2.0';
 import { loadPixelPortraits, getPixelPortrait, getPortraitDataUrl } from './portraits.js?v=2.0';
-import { createModelLoader } from './model_loader.js?v=2.5';
+import { createModelLoader } from './model_loader.js?v=2.6';
 import {
   swapRemoveAt, createPool,
   createParticleSlot, resetParticle,
@@ -37,7 +37,7 @@ import {
   createFloatingTextSlot, resetFloatingText,
 } from './pool.js';
 import { SoundEngine } from './audio.js?v=1.8';
-import { t, getLang, setLang } from './i18n.js?v=2.3';
+import { t, getLang, setLang } from './i18n.js?v=2.4';
 const i18nT = t;
 import {
   normalize3, MAP_CX, MAP_CY,
@@ -50,7 +50,7 @@ import {
   UPGRADE_VISUALS, BOSS_META, RIG_TINTS, PILOT_COMMS_URLS,
   HUD_WEAPON_KEYS, HUD_WEAPON_EXT, getWeaponArtKey, SD_FACTION_POOLS,
   pickZaftMookForMap, getZaftBEscortsForMap,
-} from './data/config.js?v=2.2';
+} from './data/config.js?v=2.3';
 import {
   GP_STORAGE_KEY, GP_DEFAULT_MAP, GP_ACTION_ORDER, GP_BTN_LABELS,
   KM_STORAGE_KEY, KM_ACTION_ORDER, KM_DEFAULT_MAP,
@@ -67,7 +67,7 @@ import {
   resolveBuildingCollisions as resolveBuildings,
   hitBuilding as testHitBuilding,
 } from './world_layout.js?v=2.1';
-import { createMegaBossComms } from './comms.js?v=2.0';
+import { createMegaBossComms } from './comms.js?v=2.1';
 import {
   drawPixelBox, drawTrail, drawHeatRodWire, drawStatusOverlay,
   beamGlow, hudPoly, drawArmorPlate, drawHudHazardStripes,
@@ -2193,10 +2193,14 @@ function spawnFactionBoss(wave) {
     addWindShockwave(boss.x, boss.y, boss.isMegaBoss ? 155 : 118, boss.isMegaBoss ? 2.1 : 1.6, 270);
   }
 
-  // 30% Freedom Gundam (O15019) third-party intrusion with full-world-freeze sky-drop landing!
+  // 30% Freedom / Justice (Round 2+: chance of METEOR) third-party intrusion with full-world-freeze sky-drop landing!
   if ((fpool.freedomIntrudeChance || 0) > 0 && Math.random() < fpool.freedomIntrudeChance) {
+    const isJustice = Math.random() < 0.5;
+    const meteorChance = enc >= 7 ? 0.55 : (enc >= 4 ? 0.40 : 0);
+    const useMeteor = meteorChance > 0 && Math.random() < meteorChance;
+    const intruderId = isJustice ? (useMeteor ? 'O15070' : 'O15071') : (useMeteor ? 'O15067' : 'O15019');
     const land = findFreedomLandingPos();
-    const fBoss = createBossUnit('boss_O15019', wave, land.x, land.y, 0.80, state.megaBossEncounters, enc, {
+    const fBoss = createBossUnit(`boss_${intruderId}`, wave, land.x, land.y, useMeteor ? 0.92 : 0.80, state.megaBossEncounters, enc, {
       enemyFaction: 'orb',
       isMegaBoss: true,
       isIntruder: true,
@@ -2206,13 +2210,16 @@ function spawnFactionBoss(wave) {
     fBoss.aimYaw = faceA;
     fBoss.legYaw = faceA;
     fBoss.evadeTimer = 0.25;
-    modelLoader.ensureHero('O15019');
+    modelLoader.ensureHero(intruderId);
     destructibles.push(fBoss);
     state.activeBosses.push(fBoss);
     spawned.push(fBoss);
     freedomBossRef = fBoss;
     state.freedomIntro = {
       boss: fBoss,
+      unitId: intruderId,
+      isJustice,
+      useMeteor,
       t: 0,
       durLock: 0.35,
       durDescend: 0.70,
@@ -2234,7 +2241,7 @@ function spawnFactionBoss(wave) {
 
   getLivingBosses();
   state.waveBannerTimer = 3.8;
-  const freedomTag = freedomBossRef ? '  ⚠ 自由鋼彈亂入！' : '';
+  const freedomTag = freedomBossRef ? `  ⚠ ${freedomBossRef.label}亂入！` : '';
   if (squadLabel) {
     state.waveBannerText = t('banner.megaboss_in', { boss: squadLabel }) + freedomTag;
   } else if (megaBossRef) {
@@ -2244,8 +2251,10 @@ function spawnFactionBoss(wave) {
     state.waveBannerText = t('banner.boss_in', { boss: names }) + freedomTag;
   }
   sfx.playBossWarning();
-  if (!freedomBossRef && megaBossRef) {
-    triggerMegaBossComms(megaBossRef, 'intro');
+  if (!freedomBossRef) {
+    const creusetBoss = spawned.find((b) => b.type === 'boss_O16022');
+    const introSpeaker = creusetBoss || megaBossRef || spawned.find((b) => !b.isIntruder && !b.isEscort);
+    if (introSpeaker) triggerMegaBossComms(introSpeaker, 'intro');
   }
 }
 
@@ -3303,7 +3312,7 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
     } else if (t.isBoss) {
       // Epic 3-stage Boss Metal Slug Detonation + Guaranteed Supply Crate + Multi-Boss Squad Tracking!
       const remainingBosses = getLivingBosses();
-      if (t.isMegaBoss) {
+      if (t.isMegaBoss || !t.isEscort) {
         triggerMegaBossComms(t, 'retreat');
       }
       for (let b = 1; b <= 3; b++) {
@@ -6085,7 +6094,9 @@ function tickFreedomIntro(dt) {
       addParticle({
         x: fi.landX + Math.cos(a) * rr, y: fi.landY + Math.sin(a) * rr, z: fi.landZ + 2,
         vx: 0, vy: 0, vz: 95 + Math.random() * 70, size: 4.5, growRate: 8, sprite: 20,
-        age: 0, life: 0.28, r: 0.42, g: 0.90, b: 1.0, alpha: 0.85, emissive: true,
+        age: 0, life: 0.28,
+        r: fi.isJustice ? 1.0 : 0.42, g: fi.isJustice ? 0.44 : 0.90, b: fi.isJustice ? 0.68 : 1.0,
+        alpha: 0.85, emissive: true,
       });
     }
   } else if (fi.t < tImpact) {
@@ -6098,7 +6109,10 @@ function tickFreedomIntro(dt) {
         x: fi.landX + (Math.random() - 0.5) * 16, y: fi.landY + (Math.random() - 0.5) * 16, z: fi.boss.z + 18,
         vx: (Math.random() - 0.5) * 35, vy: (Math.random() - 0.5) * 35, vz: 140 + Math.random() * 80,
         size: 10 + Math.random() * 6, growRate: 24, sprite: 20,
-        age: 0, life: 0.22, r: k === 0 ? 0.45 : 1.0, g: k === 0 ? 0.92 : 0.88, b: k === 0 ? 1.0 : 0.42,
+        age: 0, life: 0.22,
+        r: k === 0 ? (fi.isJustice ? 1.0 : 0.45) : 1.0,
+        g: k === 0 ? (fi.isJustice ? 0.45 : 0.92) : (fi.isJustice ? 0.78 : 0.88),
+        b: k === 0 ? (fi.isJustice ? 0.68 : 1.0) : (fi.isJustice ? 0.86 : 0.42),
         alpha: 0.92, emissive: true,
       });
     }
@@ -6107,7 +6121,11 @@ function tickFreedomIntro(dt) {
       fi.ghostCd = 0.045;
       const gSnap = enemyMotion(fi.boss);
       const gObj = dashGhostPool.acquire();
-      resetDashGhost(gObj, gSnap, 0.36, 0.88, 1.0, 'O15019', 0.24);
+      resetDashGhost(
+        gObj, gSnap,
+        fi.isJustice ? 1.0 : 0.36, fi.isJustice ? 0.38 : 0.88, fi.isJustice ? 0.62 : 1.0,
+        fi.unitId || 'O15019', 0.24
+      );
       dashGhosts.push(gObj);
     }
   } else {
@@ -6116,8 +6134,12 @@ function tickFreedomIntro(dt) {
       fi.boss.z = fi.landZ;
       fi.boss.evadeTimer = 0;
       state.shake = 14.0;
-      addWindShockwave(fi.landX, fi.landY, 225, 2.8, 340);
-      addFlashLight(fi.landX, fi.landY, fi.landZ + 28, 0.50, 0.90, 1.0, 220, 4.4, 0.42);
+      addWindShockwave(fi.landX, fi.landY, fi.useMeteor ? 265 : 225, fi.useMeteor ? 3.1 : 2.8, 340);
+      addFlashLight(
+        fi.landX, fi.landY, fi.landZ + 28,
+        fi.isJustice ? 1.0 : 0.50, fi.isJustice ? 0.48 : 0.90, fi.isJustice ? 0.72 : 1.0,
+        220, 4.4, 0.42
+      );
       for (let i = 0; i < 26; i++) {
         const a = (i / 26) * Math.PI * 2 + (Math.random() - 0.5) * 0.16;
         const spd = 85 + Math.random() * 145;
@@ -6127,7 +6149,9 @@ function tickFreedomIntro(dt) {
           gravity: 165, drag: 1.8, size: 9 + Math.random() * 7, growRate: 18,
           sprite: i % 3 === 0 ? 20 : 8, animStart: i % 3 === 0 ? 0 : 8, animFrames: i % 3 === 0 ? 0 : 8,
           age: 0, life: 0.45 + Math.random() * 0.30,
-          r: i % 3 === 0 ? 0.52 : 0.95, g: i % 3 === 0 ? 0.92 : 0.90, b: i % 3 === 0 ? 1.0 : 0.80,
+          r: i % 3 === 0 ? (fi.isJustice ? 1.0 : 0.52) : 0.95,
+          g: i % 3 === 0 ? (fi.isJustice ? 0.52 : 0.92) : 0.90,
+          b: i % 3 === 0 ? (fi.isJustice ? 0.76 : 1.0) : 0.80,
           alpha: 0.95, emissive: i % 3 === 0,
         });
       }
@@ -8312,6 +8336,7 @@ function update(dt) {
           t.heavyCd = (t.isMegaBoss ? (2.8 + Math.random() * 1.0) : (3.4 + Math.random() * 1.2)) * bossTempo;
           const b3 = eMeta?.builtin3;
           const b2 = eMeta?.builtin2;
+          const b4 = eMeta?.builtin4;
           const fx = Number.isFinite(t.muzzlePos?.x) ? t.muzzlePos.x : (t.x + Math.cos(t.aimYaw) * 20);
           const fy = Number.isFinite(t.muzzlePos?.y) ? t.muzzlePos.y : (t.y + Math.sin(t.aimYaw) * 20);
           const fz = Number.isFinite(t.muzzlePos?.z) ? t.muzzlePos.z : (t.z + 22);
@@ -8337,6 +8362,44 @@ function update(dt) {
             t.evadeTimer = 0.26; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.32;
             t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
             sfx.playQuickBoost();
+          } else if (b4?.seedCannon && Math.random() < 0.50) {
+            t.cannonTime = 0.78; t.gatlingRecoil = 1.5;
+            const bc = b4.beamColor || [1.0, 0.14, 0.22];
+            const spd = 660;
+            const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
+            const sides = b4.twin ? [-1, 1] : [0];
+            for (const s of sides) {
+              projectiles.push({
+                ...sTag, type: 'enemy_beam', friendly: false, damage: b4.twin ? 26 : 38,
+                beam: {
+                  length: b4.beamLength || 210, range: 660, speed: spd,
+                  width: b4.beamWidth || 2.0, color: bc, seedCannon: true,
+                },
+                x: fx + perpX * s * 8, y: fy + perpY * s * 8, z: fz + 2,
+                vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
+                age: 0, life: 1.25,
+              });
+            }
+            addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], 140, 3.2, 0.20);
+            sfx.playBeam(true);
+          } else if (b4?.weapon === 'fatum' && Math.random() < 0.40) {
+            t.vx = Math.cos(angToPlayer) * 340; t.vy = Math.sin(angToPlayer) * 340;
+            t.evadeTimer = 0.28; t.cannonTime = 0.55;
+            const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
+            const fSpd = 560;
+            for (const s of [-1, 1]) {
+              projectiles.push({
+                ...sTag, type: 'enemy_beam', friendly: false, damage: 18,
+                beam: { length: 58, range: 480, speed: fSpd, width: 1.0, color: [0.24, 1.0, 0.52] },
+                x: fx + perpX * s * 9, y: fy + perpY * s * 9, z: fz + 8,
+                vx: Math.cos(t.aimYaw) * fSpd, vy: Math.sin(t.aimYaw) * fSpd, vz: dzHeavy(fSpd),
+                age: 0, life: 1.0,
+              });
+            }
+            addWindShockwave(t.x, t.y, 102, 1.7, 260);
+            addFlashLight(fx, fy, fz + 8, 1.0, 0.40, 0.68, 95, 2.2, 0.16);
+            sfx.playQuickBoost();
+            sfx.playBeam(false);
           } else if (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam || b2?.seedCannon || b2?.greenCannon) {
             const cSpec = (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam) ? b3 : b2;
             t.cannonTime = 0.72; t.gatlingRecoil = 1.4;
@@ -8377,7 +8440,7 @@ function update(dt) {
             }
             addFlashLight(fx, fy, fz, 1.0, 0.90, 0.45, 95, 2.4, 0.13);
             sfx.playAutocannon();
-          } else if (b3?.weapon === 'funnel') {
+          } else if (b3?.weapon === 'salvo5' || b3?.weapon === 'funnel' || b4?.weapon === 'funnel') {
             // Providence DRAGOON: 5 emerald green beams fanning from surrounding floating pod flashes!
             t.cannonTime = 0.68;
             sfx.playBeam(true);
@@ -11380,7 +11443,9 @@ function drawHud(frame) {
         const pulse = 0.55 + 0.45 * Math.sin(fi.t * 28);
         const rx = (28 + (fi.t < fi.durLock ? (1 - fi.t / fi.durLock) * 44 : 4)) * frame.zoom * sxScale;
         const ry = rx * SIN_E;
-        ctx.strokeStyle = `rgba(110, 232, 255, ${(0.85 * pulse).toFixed(3)})`;
+        ctx.strokeStyle = fi.isJustice
+          ? `rgba(255, 118, 168, ${(0.85 * pulse).toFixed(3)})`
+          : `rgba(110, 232, 255, ${(0.85 * pulse).toFixed(3)})`;
         ctx.lineWidth = Math.max(2, 2.8 * uiScale);
         ctx.beginPath(); ctx.ellipse(lx, ly, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
         ctx.strokeStyle = `rgba(255, 255, 255, ${(0.65 * pulse).toFixed(3)})`;
@@ -11388,9 +11453,11 @@ function drawHud(frame) {
         ctx.beginPath(); ctx.ellipse(lx, ly, rx * 0.55, ry * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
         const beamW = (fi.t < fi.durLock ? 10 : 28) * uiScale * (0.85 + 0.15 * Math.sin(fi.t * 42));
         const grad = ctx.createLinearGradient(lx - beamW, 0, lx + beamW, 0);
-        grad.addColorStop(0, 'rgba(52, 196, 255, 0)');
-        grad.addColorStop(0.5, fi.t < fi.durLock ? 'rgba(130, 238, 255, 0.36)' : 'rgba(220, 250, 255, 0.65)');
-        grad.addColorStop(1, 'rgba(52, 196, 255, 0)');
+        grad.addColorStop(0, fi.isJustice ? 'rgba(255, 72, 138, 0)' : 'rgba(52, 196, 255, 0)');
+        grad.addColorStop(0.5, fi.t < fi.durLock
+          ? (fi.isJustice ? 'rgba(255, 148, 190, 0.36)' : 'rgba(130, 238, 255, 0.36)')
+          : (fi.isJustice ? 'rgba(255, 224, 238, 0.65)' : 'rgba(220, 250, 255, 0.65)'));
+        grad.addColorStop(1, fi.isJustice ? 'rgba(255, 72, 138, 0)' : 'rgba(52, 196, 255, 0)');
         ctx.fillStyle = grad;
         ctx.fillRect(lx - beamW, 0, beamW * 2, ly);
       } else {
@@ -11398,8 +11465,10 @@ function drawHud(frame) {
         const rad = (75 + (fi.t - tImpact) * 380) * uiScale;
         const rg = ctx.createRadialGradient(lx, ly, 4, lx, ly, rad);
         rg.addColorStop(0, `rgba(255, 255, 255, ${(flA * 0.85).toFixed(3)})`);
-        rg.addColorStop(0.4, `rgba(92, 224, 255, ${(flA * 0.52).toFixed(3)})`);
-        rg.addColorStop(1, 'rgba(52, 180, 255, 0)');
+        rg.addColorStop(0.4, fi.isJustice
+          ? `rgba(255, 112, 166, ${(flA * 0.52).toFixed(3)})`
+          : `rgba(92, 224, 255, ${(flA * 0.52).toFixed(3)})`);
+        rg.addColorStop(1, fi.isJustice ? 'rgba(255, 68, 132, 0)' : 'rgba(52, 180, 255, 0)');
         ctx.fillStyle = rg;
         ctx.beginPath(); ctx.arc(lx, ly, rad, 0, Math.PI * 2); ctx.fill();
       }
@@ -11411,7 +11480,7 @@ function drawHud(frame) {
       ctx.fillStyle = 'rgba(4, 7, 12, 0.94)';
       ctx.fillRect(0, 0, viewCssW, barH);
       ctx.fillRect(0, viewCssH - barH, viewCssW, barH);
-      ctx.fillStyle = 'rgba(110, 218, 255, 0.68)';
+      ctx.fillStyle = fi.isJustice ? 'rgba(255, 120, 168, 0.72)' : 'rgba(110, 218, 255, 0.68)';
       ctx.fillRect(0, barH - 2, viewCssW, 2);
       ctx.fillRect(0, viewCssH - barH, viewCssW, 2);
       if (barAmt > 0.45) {
@@ -11419,8 +11488,15 @@ function drawHud(frame) {
         ctx.font = `900 ${Math.max(11, Math.round(16 * uiScale))}px Consolas, "Microsoft JhengHei", sans-serif`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#9cd8ff';
-        ctx.fillText('⚠ METEOR INTERCEPT // ZGMF-X10A 自由鋼彈 降臨', 18 * uiScale, barH * 0.5);
+        ctx.fillStyle = fi.isJustice ? '#ff9ec2' : '#9cd8ff';
+        const dropLabel = fi.isJustice
+          ? (fi.useMeteor
+            ? '⚠ METEOR INTERCEPT // ZGMF-X09A 正義鋼彈（流星裝備） 降臨'
+            : '⚠ METEOR INTERCEPT // ZGMF-X09A 正義鋼彈 降臨')
+          : (fi.useMeteor
+            ? '⚠ METEOR INTERCEPT // ZGMF-X10A 自由鋼彈（流星裝備） 降臨'
+            : '⚠ METEOR INTERCEPT // ZGMF-X10A 自由鋼彈 降臨');
+        ctx.fillText(dropLabel, 18 * uiScale, barH * 0.5);
       }
       ctx.restore();
     }

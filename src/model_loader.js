@@ -1,6 +1,6 @@
 import { loadScultaGlb } from './glb_loader.js?v=1.9.1';
 import { loadSdUnitRig, loadSdFxMesh } from './rigged_glb.js?v=2.3';
-import { PLAYABLE_UNITS, SD_FACTION_POOLS, SD_PRELOAD_IDS, MAP_CONFIGS, getPreloadMooksForMap } from './data/config.js?v=2.2';
+import { PLAYABLE_UNITS, SD_FACTION_POOLS, SD_PRELOAD_IDS, MAP_CONFIGS, getPreloadMooksForMap } from './data/config.js?v=2.3';
 
 const SPACE_CONFIGS = {
   ship_whitebase: { url: './assets/models/ship_whitebase.glb', dyn: ['hatch_main_l', 'hatch_main_r', 'cannon_main', 'shield_l_u', 'shield_l_d', 'shield_r_u', 'shield_r_d', 'mega_l', 'mega_r'] },
@@ -182,7 +182,9 @@ export function createModelLoader({ renderer, heroModels, spaceModels, stageMode
         for (const mid of (sq.members || [])) ensureHero(mid);
       }
       if (pool.megaBoss) ensureHero(pool.megaBoss);
-      if (pool.freedomIntrudeChance > 0) ensureHero('O15019');
+      if (pool.freedomIntrudeChance > 0) {
+        for (const intId of ['O15019', 'O15071', 'O15067', 'O15070']) ensureHero(intId);
+      }
       if (isSpace) ensureTheaterAssets('abaoaqu');
     });
     return p1;
