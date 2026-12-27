@@ -558,8 +558,8 @@ function fitAllOverlaysToViewport() {
     '.modal-backdrop.open > .modal-box, .modal-backdrop.open > .pause-box, #title-overlay.open > .title-clean-wrap, #gameover-overlay.open > .go-stage'
   );
   boxes.forEach((box) => {
-    // Wide selection menus manage internal scrolling cleanly at 1:1 scale so titles & back buttons stay identical!
-    if (box.classList.contains('wide-menu')) {
+    // Wide selection menus & pause/settings modals manage internal scrolling cleanly at 1:1 scale (keeps touch scroll smooth on iOS)!
+    if (box.classList.contains('wide-menu') || box.classList.contains('pause-box')) {
       box.style.transform = 'none';
       return;
     }
@@ -585,9 +585,9 @@ if (typeof MutationObserver !== 'undefined') {
   document.querySelectorAll('.modal-backdrop, #hangar-ui, #title-overlay').forEach((el) => {
     _ovObs.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
   });
-  ['hangar-dossier', 'hangar-roster', 'unit-overlay', 'settings-overlay', 'controls-overlay', 'upgrade-overlay'].forEach((id) => {
+  ['hangar-dossier', 'hangar-roster', 'unit-overlay', 'pause-overlay', 'upgrade-overlay'].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) _ovObs.observe(el, { childList: true, subtree: true });
+    if (el) _ovObs.observe(el, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
   });
 }
 
@@ -1104,6 +1104,11 @@ function showPausePanel(panel) {
   if (setBackBtn) {
     setBackBtn.textContent = state.settingsFromTitle ? t('pause.back_title') : t('pause.back_pause');
   }
+  if (panel === 'main') pauseMainList.scrollTop = 0;
+  else if (panel === 'controls') pauseControlsPanel.scrollTop = 0;
+  else if (panel === 'settings') pauseSettingsPanel.scrollTop = 0;
+  else if (panel === 'gamepad' && pauseGamepadPanel) pauseGamepadPanel.scrollTop = 0;
+  scheduleFitOverlays();
 }
 
 function openTitleSettings() {

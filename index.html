@@ -202,6 +202,11 @@
       display: none;
       align-items: center;
       justify-content: center;
+      padding:
+        max(8px, env(safe-area-inset-top))
+        max(12px, env(safe-area-inset-right))
+        max(8px, env(safe-area-inset-bottom))
+        max(12px, env(safe-area-inset-left));
       background:
         repeating-linear-gradient(
           0deg,
@@ -381,12 +386,16 @@
     /* Unified Widescreen Landscape Selection Modals (Map / Faction / Unit) */
     .modal-box.wide-menu {
       width: min(1440px, 92vw);
-      max-height: 88vh;
+      max-height: min(88vh, 88dvh);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
       padding: 18px 28px 24px;
       transform: none;
       box-sizing: border-box;
     }
     .modal-box.wide-menu .modal-header-bar {
+      flex: 0 0 auto;
       font-size: 22px;
       min-height: 36px;
       line-height: 28px;
@@ -408,6 +417,12 @@
 
     /* Step 1: Faction Emblem Select (Widescreen 3-Column) */
     #faction-overlay .emblem-grid {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 22px;
@@ -418,7 +433,7 @@
       max-width: 340px;
       height: 196px;
     }
-    @media (max-width: 900px) {
+    @media (max-width: 540px) {
       #faction-overlay .emblem-grid { grid-template-columns: 1fr; }
     }
     .emblem-card {
@@ -495,7 +510,11 @@
     }
     #unit-grid-dynamic {
       flex: 1 1 auto;
+      min-height: 0;
       overflow-y: auto;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 12px;
@@ -689,9 +708,23 @@
     }
     .pause-box {
       width: min(680px, 94vw);
+      max-height: min(90vh, 90dvh);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: none;
       padding: 16px 36px 24px;
     }
+    .pause-box .modal-header-bar {
+      flex: 0 0 auto;
+    }
     .pause-menu-list {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -732,6 +765,12 @@
     .pause-item:hover::before { opacity: 1; }
     .pause-subpanel {
       display: none;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
       text-align: left;
       margin-top: 12px;
     }
@@ -1235,6 +1274,12 @@
     .hangar-thumb-btn.veh  { border-color: #9aa8b8; }
     .hangar-thumb-btn.ship { border-color: #56c8e8; }
     .map-grid {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
       gap: 16px;
@@ -1321,7 +1366,7 @@
       line-height: 1.55;
       color: #b8c6d6;
     }
-    @media (max-width: 680px) { .map-grid { grid-template-columns: 1fr; gap: 12px; } }
+    @media (max-width: 520px) { .map-grid { grid-template-columns: 1fr; gap: 12px; } }
     .hangar-thumb-btn:hover { transform: translateY(-2px); border-color: #ffffff; }
     .hangar-thumb-btn.active {
       border-color: #ffd456;
@@ -1839,21 +1884,143 @@
     }
 
     @media (max-width: 960px), (max-height: 540px) {
-      .modal-box,
-      #faction-overlay .modal-box,
-      .pause-box {
-        width: min(74vw, 560px);
-        max-height: none;
-        overflow: visible;
-        transform-origin: center center;
-        padding: 10px 14px 10px;
+      .modal-box.wide-menu,
+      #map-overlay .modal-box.wide-menu,
+      #faction-overlay .modal-box.wide-menu,
+      #unit-overlay .modal-box.wide-menu {
+        width: min(100%, 920px);
+        max-height: 100%;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        padding: 10px 14px 12px;
+        border-width: 3px;
+        transform: none;
       }
-      #unit-overlay .modal-box {
-        width: min(80vw, 640px);
-        max-height: none;
-        overflow: visible;
-        transform-origin: center center;
-        padding: 9px 12px 9px;
+      #unit-overlay .modal-box.wide-menu {
+        height: 100%;
+      }
+      .modal-box.wide-menu .modal-header-bar {
+        font-size: 15px;
+        min-height: 26px;
+        line-height: 22px;
+        padding: 2px 112px;
+        margin: 0 0 8px;
+        letter-spacing: 0.12em;
+      }
+      .modal-box.wide-menu .px-back-btn {
+        top: 9px;
+        right: 12px;
+        padding: 4px 10px;
+        font-size: 11px;
+        line-height: 16px;
+        min-width: 92px;
+      }
+      #pause-overlay .pause-box {
+        width: min(100%, 760px);
+        max-height: 100%;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        padding: 10px 14px 10px;
+        border-width: 3px;
+        transform: none;
+      }
+      #pause-overlay .modal-header-bar {
+        font-size: 14px;
+        min-height: 24px;
+        line-height: 20px;
+        padding: 2px 124px;
+        margin-bottom: 8px;
+      }
+      #pause-overlay .px-back-btn {
+        top: 9px;
+        right: 12px;
+        font-size: 10.5px;
+        padding: 3px 10px;
+        line-height: 16px;
+      }
+      .pause-subpanel {
+        margin-top: 2px;
+      }
+      #pause-settings-panel .ctrl-grid,
+      #pause-controls-panel .ctrl-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px;
+        margin-bottom: 4px;
+      }
+      #pause-settings-panel #perf {
+        grid-column: 1 / -1;
+      }
+      #pause-controls-panel .ctrl-row:nth-last-child(-n+2) {
+        grid-column: 1 / -1;
+      }
+      #map-overlay .map-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        margin: 2px 0;
+        padding: 2px;
+      }
+      .map-card {
+        padding: 6px 6px 8px;
+        gap: 5px;
+        border-width: 2px;
+      }
+      .map-name {
+        font-size: 12.5px;
+        letter-spacing: 0.04em;
+      }
+      .map-tag {
+        font-size: 9.5px;
+        margin-top: -2px;
+      }
+      #faction-overlay .emblem-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin: 2px 0;
+      }
+      #faction-overlay .emblem-img {
+        width: 100%;
+        max-width: 190px;
+        height: clamp(68px, 26dvh, 128px);
+        padding: 6px;
+        margin-bottom: 0;
+      }
+      #unit-tier-filter {
+        gap: 6px;
+        margin: 0 0 8px;
+      }
+      #unit-tier-filter .px-btn {
+        padding: 3px 10px;
+        font-size: 11px;
+      }
+      #unit-grid-dynamic {
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 7px;
+        padding: 2px 4px 6px 2px;
+      }
+      .unit-select-card {
+        padding: 6px 8px;
+        gap: 8px;
+        border-width: 2px;
+      }
+      .unit-select-portrait {
+        width: 56px;
+        height: 56px;
+        border-width: 2px;
+      }
+      .unit-select-badge {
+        font-size: 9px;
+        padding: 1px 5px;
+        margin-bottom: 2px;
+      }
+      .unit-select-name {
+        font-size: 12px;
+        margin-bottom: 2px;
+      }
+      .unit-select-wep {
+        font-size: 9.5px;
+        line-height: 1.32;
       }
       #upgrade-overlay .modal-box {
         width: min(62vw, 540px);
@@ -1958,25 +2125,21 @@
         font-size: clamp(14px, 3.6vmin, 18px);
         padding: 3px 20px;
       }
-      .emblem-grid {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 10px;
-      }
       .emblem-card {
-        padding: 8px 8px;
-      }
-      .emblem-img {
-        width: clamp(50px, 13vmin, 72px);
-        height: clamp(50px, 13vmin, 72px);
-        margin-bottom: 6px;
+        padding: 8px 8px 10px;
+        gap: 6px;
+        border-width: 2px;
       }
       .emblem-title {
         font-size: 14px;
+        letter-spacing: 0.08em;
       }
       .emblem-sub {
-        font-size: 9px;
+        font-size: 9.5px;
+        line-height: 1.32;
+        letter-spacing: 0.04em;
       }
-      .faction-grid,
+      .faction-grid:not(#unit-grid-dynamic),
       #unit-group-efsf,
       #unit-group-zeon {
         grid-template-columns: repeat(2, 1fr) !important;
@@ -2035,19 +2198,21 @@
       .setting-row, .ctrl-row {
         padding: 4px 8px;
         font-size: 10.5px;
+        gap: 6px;
       }
       .ctrl-key {
         font-size: 9.5px;
         padding: 1px 5px;
       }
       .setting-row .px-btn {
-        min-width: 102px;
+        min-width: 96px;
         padding: 3px 7px;
-        font-size: 10.5px;
+        font-size: 10px;
       }
       .lang-btn-group .px-btn {
-        min-width: 44px;
+        min-width: 38px;
         padding: 3px 5px;
+        font-size: 10px;
       }
       #perf {
         font-size: 9.5px;
@@ -2058,6 +2223,11 @@
         max-width: 96vw;
         overflow-x: auto;
         padding: 6px 8px 6px;
+      }
+    }
+    @media (max-width: 720px) and (max-height: 540px) {
+      #unit-grid-dynamic {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
       }
     }
 
@@ -3195,6 +3365,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/game.js?v=2.0.0"></script>
+  <script type="module" src="./src/game.js?v=2.0.1"></script>
 </body>
 </html>
