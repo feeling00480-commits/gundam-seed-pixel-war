@@ -71,9 +71,10 @@ import { createMegaBossComms } from './comms.js?v=2.1';
 import {
   drawPixelBox, drawTrail, drawHeatRodWire, drawStatusOverlay,
   beamGlow, hudPoly, drawArmorPlate, drawHudHazardStripes,
-  drawHudLedSlit, drawHudSegBar,
+  drawHudLedSlit,
   drawFloatingTexts,
 } from './hud_helpers.js';
+import { drawBossHud } from './boss_hud.js';
 
 window.__bootAlive = true;
 (function () {
@@ -303,10 +304,9 @@ function syncPixelFbo(force = false) {
   _lastFboDensity = d;
   const maxH = isMobilePerfMode() ? 720 : 1080;
   const targetH = clamp((LOGICAL_H / z) * d, 96, maxH);
-  const changed = setViewportAspect(aspect, targetH);
-  if (changed || glCanvas.width !== FBO_W || glCanvas.height !== FBO_H) {
-    glCanvas.width = FBO_W;
-    glCanvas.height = FBO_H;
+  setViewportAspect(aspect, targetH);
+  if (glCanvas.width !== FBO_W || glCanvas.height !== FBO_H) {
+    resizeCanvasBuffer(glCanvas, FBO_W, FBO_H);
     if (typeof renderer !== 'undefined' && renderer) renderer.resizeFbo();
   }
 }
@@ -419,13 +419,14 @@ const COCKPIT_ASPECT = 304 / 2200;
 const COCKPIT_RAIL_ASPECT = 80 / 2200;
 let safeInsetLeft = 0;
 let safeInsetRight = 0;
+let safeInsetTop = 0;
 let _stateRef = null;
 
 const IS_MOBILE_DEVICE = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || Boolean(window.matchMedia?.('(pointer: coarse)').matches) || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
 function isMobilePerfMode() {
-  const minSide = Math.min(window.innerWidth || 1280, window.innerHeight || 720);
+  if (IS_MOBILE_DEVICE) return true;
   const touchActive = !!(_stateRef && (_stateRef.touchMode === 'on' || (_stateRef.touchMode === 'auto' && _stateRef.isTouchDevice)));
-  return IS_MOBILE_DEVICE || (touchActive && minSide <= 600);
+  return touchActive && Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 600;
 }
 function getActiveMaxParticles() {
   return isMobilePerfMode() ? 560 : Math.min(1400, MAX_PARTICLES);
@@ -447,6 +448,12 @@ function getDefaultZoom() {
 
 function getPreferredBattleZoom() {
   return state.userZoomOverride !== null ? state.userZoomOverride : getDefaultZoom();
+}
+
+// Even assigning the current size clears the canvas and resets its drawing state.
+function resizeCanvasBuffer(canvas, width, height) {
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
 }
 
 function resizeViewports() {
@@ -488,25 +495,22 @@ function resizeViewports() {
   const rootCs = getComputedStyle(document.documentElement);
   safeInsetLeft = parseFloat(rootCs.getPropertyValue('--sai-left')) || 0;
   safeInsetRight = parseFloat(rootCs.getPropertyValue('--sai-right')) || 0;
+  safeInsetTop = parseFloat(rootCs.getPropertyValue('--sai-top')) || 0;
 
-  glCanvas.width = FBO_W;
-  glCanvas.height = FBO_H;
   glCanvas.style.width = `${viewCssW}px`;
   glCanvas.style.height = `${viewCssH}px`;
-  if (typeof renderer !== 'undefined' && renderer) renderer.resizeFbo();
 
-  hudCanvas.width = Math.round(viewCssW * viewDpr);
-  hudCanvas.height = Math.round(viewCssH * viewDpr);
+  resizeCanvasBuffer(hudCanvas, Math.round(viewCssW * viewDpr), Math.round(viewCssH * viewDpr));
   hudCanvas.style.width = `${viewCssW}px`;
   hudCanvas.style.height = `${viewCssH}px`;
   desktopCoreWidth = .70 * Math.min(viewCssW, 960 * rawViewScale, viewCssH * 1.4);
   touchCoreWidth = Math.min(vw * .60, vh * 1.25, 530);
   cockpitWidth = vw;
   cockpitHeight = Math.ceil(Math.max(desktopCoreWidth, touchCoreWidth) * COCKPIT_ASPECT);
-  cockpitCanvas.width = Math.round(cockpitWidth * viewDpr);
-  cockpitCanvas.height = Math.round(cockpitHeight * viewDpr);
+  resizeCanvasBuffer(cockpitCanvas, Math.round(cockpitWidth * viewDpr), Math.round(cockpitHeight * viewDpr));
   cockpitCanvas.style.width = `${cockpitWidth}px`;
   cockpitCanvas.style.height = `${cockpitHeight}px`;
+  document.documentElement.style.setProperty('--desktop-hud-height', `${Math.ceil(desktopCoreWidth * COCKPIT_ASPECT)}px`);
   document.documentElement.style.setProperty('--touch-hud-height', `${Math.ceil(touchCoreWidth * COCKPIT_ASPECT)}px`);
   document.documentElement.style.setProperty('--touch-rail-height', `${Math.ceil(touchCoreWidth * COCKPIT_RAIL_ASPECT)}px`);
   scheduleFitOverlays();
@@ -917,7 +921,7 @@ const state = {
   pendingUpgrades: [],
   waveBannerTimer: 0,
   waveBannerText: '',
-  activeBoss: null,
+  hudBoss: null,
   activeBosses: [],
   freedomIntro: null,
 };
@@ -1046,8 +1050,9 @@ function syncTouchUiVisibility() {
   const touchOn = isTouchUiEnabled();
   const show = touchOn && state.mode === 'playing' && !state.paused && !state.gameOver && !state.dying && !state.pauseMenuOpen;
   touchControlsEl.classList.toggle('active', show);
+  touchControlsEl.classList.toggle('intruder-intro', !!state.freedomIntro);
   if (bossCommsEl) bossCommsEl.classList.toggle('touch-mode', touchOn);
-  if (!show) clearTouchInputs();
+  if (!show || state.freedomIntro) clearTouchInputs();
 }
 
 // ======================== MEGA-BOSS IN-BATTLE CRT COMMS ========================
@@ -1948,14 +1953,6 @@ function createEnemyTank(tankType, x, y, wave = 1) {
   };
 }
 
-function getLivingBosses() {
-  state.activeBosses = state.activeBosses.filter((b) => b && b.hp > 0);
-  // Keep Mega-Boss first so primary boss reference & top HUD slot always highlight A-tier ace!
-  state.activeBosses.sort((a, b) => (b.isMegaBoss ? 1 : 0) - (a.isMegaBoss ? 1 : 0));
-  state.activeBoss = state.activeBosses[0] || null;
-  return state.activeBosses;
-}
-
 function sampleUniqueWeighted(pool, count) {
   const remaining = [...pool];
   const out = [];
@@ -2026,6 +2023,7 @@ function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, 
     isEnemy: true,
     isBoss: true,
     isMegaBoss,
+    isEscort,
     isIntruder: !!opts.isIntruder,
     bossEncNum: bossEncTotal,
     rangedArmorPct,
@@ -2220,6 +2218,9 @@ function spawnFactionBoss(wave) {
     state.activeBosses.push(fBoss);
     spawned.push(fBoss);
     freedomBossRef = fBoss;
+    // Both intruders use ORB's Meteor theme, including their standard loadouts.
+    sfx.playBgm('orb');
+    hideMegaBossComms();
     state.freedomIntro = {
       boss: fBoss,
       unitId: intruderId,
@@ -2237,6 +2238,7 @@ function spawnFactionBoss(wave) {
       ghostCd: 0,
       impactDone: false,
     };
+    syncTouchUiVisibility();
   }
 
   // Space Mega-Boss Special Event: SCV-70 White Base enters from the flank!
@@ -2244,7 +2246,8 @@ function spawnFactionBoss(wave) {
     spawnWhiteBaseBossEvent(wave);
   }
 
-  getLivingBosses();
+  // Stable fallback order for the HUD. Lock changes never reorder the squad.
+  state.activeBosses.sort((a, b) => Number(b.isMegaBoss) - Number(a.isMegaBoss));
   state.waveBannerTimer = 3.8;
   const freedomTag = freedomBossRef ? `  ⚠ ${freedomBossRef.label}亂入！` : '';
   if (squadLabel) {
@@ -2312,6 +2315,7 @@ function resetRun() {
   state.autoFireMg = false;
   state.mouseDownL = false;
   state.mouseDownR = false;
+  state.freedomIntro = null;
   syncTouchUiVisibility();
   state.wave = 1;
   state.waveKills = 0;
@@ -2321,9 +2325,9 @@ function resetRun() {
   state.bossEncounterCount = 0;
   state.megaBossEncounters = 0;
   hideMegaBossComms();
-  state.freedomIntro = null;
   state.spawnTimer = 2.8;
-  state.activeBoss = null;
+  state.hudBoss = null;
+  state.lockedTarget = null;
   state.activeBosses = [];
   state.missileMarkers = [];
   state.bonusBuffQueue = 0;
@@ -2950,7 +2954,7 @@ function chooseUpgrade(index) {
       syncTouchUiVisibility();
     }
 
-    if (state.wave % 2 === 0 && getLivingBosses().length === 0) {
+    if (state.wave % 2 === 0 && state.activeBosses.length === 0) {
       spawnFactionBoss(state.wave);
       spawnReinforcementUnit();
       spawnReinforcementUnit();
@@ -3316,7 +3320,10 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
       }
     } else if (t.isBoss) {
       // Epic 3-stage Boss Metal Slug Detonation + Guaranteed Supply Crate + Multi-Boss Squad Tracking!
-      const remainingBosses = getLivingBosses();
+      state.activeBosses = state.activeBosses.filter((boss) => boss.hp > 0);
+      if (t.isIntruder && !state.dying && !state.gameOver && !state.activeBosses.some((boss) => boss.isIntruder)) {
+        sfx.playBgm(state.faction);
+      }
       if (t.isMegaBoss || !t.isEscort) {
         triggerMegaBossComms(t, 'retreat');
       }
@@ -3332,7 +3339,7 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
         ? i18nT('banner.megaboss_out', { boss: t.label })
         : i18nT('banner.boss_out', { boss: t.label });
       // Smoothly cross-fade battlefield lighting once ALL bosses on the wave are defeated!
-      if (remainingBosses.length === 0) {
+      if (state.activeBosses.length === 0) {
         if (!t.isMegaBoss) state.normalBossesDefeated++;
         const otherLights = LIGHTING_PRESETS.map((_, i) => i).filter((i) => i !== state.lightPresetIdx);
         if (otherLights.length > 0) {
@@ -3372,7 +3379,7 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
         pickups.push({ x: clamp(t.x, 215, WORLD_W - 215), y: clamp(t.y, 220, WORLD_H - 220), z: Math.max(0, t.z), age: 0 });
       }
       // Wait for ALL Bosses on this wave to be defeated before advancing!
-      const bossAlive = getLivingBosses().length > 0;
+      const bossAlive = state.activeBosses.length > 0;
       if (state.waveKills >= state.waveQuota && !bossAlive && !state.paused && !state.gameOver && !state.upgradePending) {
         state.upgradePending = true;
         state.waveClearing = true;
@@ -6072,6 +6079,7 @@ function tickFreedomIntro(dt) {
   if (!fi || !fi.boss || fi.boss.hp <= 0) {
     if (fi) state.targetZoom = fi.savedZoom;
     state.freedomIntro = null;
+    syncTouchUiVisibility();
     return;
   }
   fi.t += dt;
@@ -6181,6 +6189,7 @@ function tickFreedomIntro(dt) {
     if (fi.t >= tEnd) {
       state.targetZoom = fi.savedZoom;
       state.freedomIntro = null;
+      syncTouchUiVisibility();
     }
   }
 }
@@ -6888,22 +6897,22 @@ function update(dt) {
     for (const t of destructibles) {
       const isHostileShip = t.isWarship && !t.isFriendly;
       if ((!t.isEnemy && !isHostileShip) || t.hp <= 0) continue;
-      const dRaw = Math.hypot(t.x - mech.x, t.y - mech.y);
-      if (dRaw > 540) continue;
-      const d = (isHostileShip && !t.isWhiteBase) ? (dRaw + 95) : dRaw;
+      const dx = t.x - mech.x, dy = t.y - mech.y;
+      const distanceSq = dx * dx + dy * dy;
+      if (distanceSq > 540 * 540) continue;
+      let score = Math.sqrt(distanceSq);
+      if (isHostileShip && !t.isWhiteBase) score += 95;
       if (hasManualStickAim) {
-        const angDiff = Math.abs(wrapAngle(Math.atan2(t.y - mech.y, t.x - mech.x) - stickAimA));
+        const angDiff = Math.abs(wrapAngle(Math.atan2(dy, dx) - stickAimA));
         if (angDiff > 0.62) continue; // ~35° Right-Stick directional lock cone
-        const score = d * (0.65 + angDiff * 1.4);
-        const sp = worldToScreen(t.x, t.y, t.z + t.height * 0.5, state.camX, state.camY, state.zoom);
-        const onScreen = sp.x >= 14 && sp.x <= LOGICAL_W - 14 && sp.y >= 14 && sp.y <= LOGICAL_H - 14;
-        if (onScreen && score < bestVisScore) { bestVisScore = score; bestVisible = t; }
-        if (score < bestAnyScore) { bestAnyScore = score; bestAny = t; }
-      } else {
-        const sp = worldToScreen(t.x, t.y, t.z + t.height * 0.5, state.camX, state.camY, state.zoom);
-        const onScreen = sp.x >= 14 && sp.x <= LOGICAL_W - 14 && sp.y >= 14 && sp.y <= LOGICAL_H - 14;
-        if (onScreen && d < bestVisScore) { bestVisScore = d; bestVisible = t; }
-        if (d < bestAnyScore) { bestAnyScore = d; bestAny = t; }
+        score *= 0.65 + angDiff * 1.4;
+      }
+      if (score >= bestVisScore) continue;
+      if (score < bestAnyScore) { bestAnyScore = score; bestAny = t; }
+      const sp = worldToScreen(t.x, t.y, t.z + t.height * 0.5, state.camX, state.camY, state.zoom);
+      if (sp.x >= 14 && sp.x <= LOGICAL_W - 14 && sp.y >= 14 && sp.y <= LOGICAL_H - 14) {
+        bestVisScore = score;
+        bestVisible = t;
       }
     }
     const bestEnemy = bestVisible || bestAny;
@@ -6936,16 +6945,17 @@ function update(dt) {
 
     // Enlarged PC Reticle Soft-Lock (ringR = 78px): any enemy inside the enlarged reticle auto-locks!
     const lockRadius = Math.max(88, 78 / Math.max(0.45, viewCssW / LOGICAL_W));
-    let bestEnemy = null, bestEnemyDist = lockRadius;
-    let bestProp = null, bestPropDist = lockRadius * 0.58;
+    let bestEnemy = null, bestEnemyDistSq = lockRadius ** 2;
+    let bestProp = null, bestPropDistSq = (lockRadius * 0.58) ** 2;
     for (const t of destructibles) {
       if (t.hp <= 0) continue;
       const sp = worldToScreen(t.x, t.y, t.z + t.height * 0.5, state.camX, state.camY, state.zoom);
-      const d = Math.hypot(sp.x - state.mouseScreenX, sp.y - state.mouseScreenY);
+      const dx = sp.x - state.mouseScreenX, dy = sp.y - state.mouseScreenY;
+      const distSq = dx * dx + dy * dy;
       if (t.isEnemy || (t.isWarship && !t.isFriendly)) {
-        if (d < bestEnemyDist) { bestEnemyDist = d; bestEnemy = t; }
-      } else if (d < bestPropDist) {
-        bestPropDist = d; bestProp = t;
+        if (distSq < bestEnemyDistSq) { bestEnemyDistSq = distSq; bestEnemy = t; }
+      } else if (distSq < bestPropDistSq) {
+        bestPropDistSq = distSq; bestProp = t;
       }
     }
     state.lockedTarget = bestEnemy || bestProp;
@@ -7612,11 +7622,18 @@ function update(dt) {
         if (wb.x < -220 || wb.x > WORLD_W + 220) whiteBaseEvent = null;
       } else {
         // Advance steadily toward opposing fleet line while slowly strafing/maneuvering laterally!
-        const targetFleetShips = spaceFleet.filter((o) => o.isFriendly !== wb.isFriendly && o.hp > 0);
+        let goalShip = null;
+        let nearestSq = Infinity;
+        for (const ship of spaceFleet) {
+          if (ship.isFriendly === wb.isFriendly || ship.hp <= 0) continue;
+          const dx = ship.x - wb.x, dy = ship.y - wb.y;
+          const distSq = dx * dx + dy * dy;
+          if (distSq <= nearestSq) {
+            nearestSq = distSq;
+            goalShip = ship;
+          }
+        }
         const goalY = wb.isFriendly ? 470 : 1035; // Advance close to friendly fleet line (ZEON) or enemy line (EFSF)!
-        const goalShip = targetFleetShips.length > 0
-          ? targetFleetShips.reduce((a, b) => (Math.hypot(a.x - wb.x, a.y - wb.y) < Math.hypot(b.x - wb.x, b.y - wb.y) ? a : b))
-          : null;
         const desiredY = goalShip ? clamp(goalShip.y + (wb.isFriendly ? 290 : -310), 340, 1110) : goalY;
 
         let mvX = wb.dirX * wb.cruiseSpd;
@@ -10632,6 +10649,87 @@ function drawStargazerRings(ctx, frame, x, y, z, yaw, time, power = 1, mode = 'r
   ctx.restore();
 }
 
+// Draw the intro in CSS pixels, before the combat HUD applies its own scale.
+function drawIntruderIntro(ctx, frame, fi) {
+  const sxScale = viewCssW / LOGICAL_W;
+  const syScale = viewCssH / LOGICAL_H;
+  const tImpact = fi.durLock + fi.durDescend;
+  const tEnd = tImpact + fi.durHold;
+  const enter = clamp(fi.t / 0.22, 0, 1);
+  const exit = clamp((tEnd - fi.t) / 0.28, 0, 1);
+  const barAmt = Math.min(enter, exit);
+  const barH = Math.round(Math.max(30, 44 * uiScale, safeInsetTop + 25) * barAmt);
+
+  if (fi.t < tImpact + 0.35) {
+    const lp = worldToScreen(fi.landX, fi.landY, fi.landZ, frame.camX, frame.camY, frame.zoom);
+    const lx = lp.x * sxScale, ly = lp.y * syScale;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (fi.t < tImpact) {
+      const pulse = 0.55 + 0.45 * Math.sin(fi.t * 28);
+      const rx = (28 + (fi.t < fi.durLock ? (1 - fi.t / fi.durLock) * 44 : 4)) * frame.zoom * sxScale;
+      const ry = rx * SIN_E;
+      ctx.strokeStyle = fi.isJustice
+        ? `rgba(255, 118, 168, ${(0.85 * pulse).toFixed(3)})`
+        : `rgba(110, 232, 255, ${(0.85 * pulse).toFixed(3)})`;
+      ctx.lineWidth = Math.max(2, 2.8 * uiScale);
+      ctx.beginPath(); ctx.ellipse(lx, ly, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.65 * pulse).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, 1.4 * uiScale);
+      ctx.beginPath(); ctx.ellipse(lx, ly, rx * 0.55, ry * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
+      const beamW = (fi.t < fi.durLock ? 10 : 28) * uiScale * (0.85 + 0.15 * Math.sin(fi.t * 42));
+      const grad = ctx.createLinearGradient(lx - beamW, 0, lx + beamW, 0);
+      grad.addColorStop(0, fi.isJustice ? 'rgba(255, 72, 138, 0)' : 'rgba(52, 196, 255, 0)');
+      grad.addColorStop(0.5, fi.t < fi.durLock
+        ? (fi.isJustice ? 'rgba(255, 148, 190, 0.36)' : 'rgba(130, 238, 255, 0.36)')
+        : (fi.isJustice ? 'rgba(255, 224, 238, 0.65)' : 'rgba(220, 250, 255, 0.65)'));
+      grad.addColorStop(1, fi.isJustice ? 'rgba(255, 72, 138, 0)' : 'rgba(52, 196, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(lx - beamW, 0, beamW * 2, ly);
+    } else {
+      const flA = clamp(1 - (fi.t - tImpact) / 0.35, 0, 1);
+      const rad = (75 + (fi.t - tImpact) * 380) * uiScale;
+      const rg = ctx.createRadialGradient(lx, ly, 4, lx, ly, rad);
+      rg.addColorStop(0, `rgba(255, 255, 255, ${(flA * 0.85).toFixed(3)})`);
+      rg.addColorStop(0.4, fi.isJustice
+        ? `rgba(255, 112, 166, ${(flA * 0.52).toFixed(3)})`
+        : `rgba(92, 224, 255, ${(flA * 0.52).toFixed(3)})`);
+      rg.addColorStop(1, fi.isJustice ? 'rgba(255, 68, 132, 0)' : 'rgba(52, 180, 255, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(lx, ly, rad, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (barH > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 7, 12, 0.94)';
+    ctx.fillRect(0, 0, viewCssW, barH);
+    ctx.fillRect(0, viewCssH - barH, viewCssW, barH);
+    ctx.fillStyle = fi.isJustice ? 'rgba(255, 120, 168, 0.72)' : 'rgba(110, 218, 255, 0.68)';
+    ctx.fillRect(0, barH - 2, viewCssW, 2);
+    ctx.fillRect(0, viewCssH - barH, viewCssW, 2);
+    if (barAmt > 0.45 && barH >= safeInsetTop + 16) {
+      ctx.globalAlpha = clamp((barAmt - 0.45) / 0.45, 0, 1);
+      ctx.font = `900 ${Math.max(11, Math.round(16 * uiScale))}px Consolas, "Microsoft JhengHei", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = fi.isJustice ? '#ff9ec2' : '#9cd8ff';
+      const dropLabel = fi.isJustice
+        ? (fi.useMeteor
+          ? '⚠ METEOR INTERCEPT // ZGMF-X09A 正義鋼彈（流星裝備） 降臨'
+          : '⚠ METEOR INTERCEPT // ZGMF-X09A 正義鋼彈 降臨')
+        : (fi.useMeteor
+          ? '⚠ METEOR INTERCEPT // ZGMF-X10A 自由鋼彈（流星裝備） 降臨'
+          : '⚠ METEOR INTERCEPT // ZGMF-X10A 自由鋼彈 降臨');
+      const left = safeInsetLeft + Math.max(12, 18 * uiScale);
+      const right = Math.max(safeInsetRight + 12, isTouchUiEnabled() ? 90 : 12);
+      ctx.fillText(dropLabel, left, (barH + safeInsetTop) / 2, viewCssW - left - right);
+    }
+    ctx.restore();
+  }
+}
+
 function drawHud(frame) {
   const ctx = hudCtx;
   cockpitCtx.setTransform(cockpitCanvas.width/cockpitWidth, 0, 0, cockpitCanvas.height/cockpitHeight, 0, 0);
@@ -10639,6 +10737,11 @@ function drawHud(frame) {
   ctx.save();
   ctx.setTransform(viewDpr, 0, 0, viewDpr, 0, 0);
   ctx.clearRect(0, 0, viewCssW, viewCssH);
+  if (state.mode === 'playing' && state.freedomIntro) {
+    drawIntruderIntro(ctx, frame, state.freedomIntro);
+    ctx.restore();
+    return;
+  }
   ctx.save();
   ctx.scale(viewCssW/LOGICAL_W,viewCssH/LOGICAL_H);
   if(state.mode==='playing') for(const p of projectiles){
@@ -11195,11 +11298,15 @@ function drawHud(frame) {
   }
 
   // FCS Lock-On Frame
-  if (state.lockedTarget) {
+  let aimX = state.mouseScreenX * sxScale;
+  let aimY = state.mouseScreenY * syScale;
+  if (state.lockedTarget?.hp > 0) {
     const t = state.lockedTarget;
     const sp = worldToScreen(t.x, t.y, t.z + t.height * 0.5, state.camX, state.camY, state.zoom);
     const sx = Math.round(sp.x * sxScale), sy = Math.round(sp.y * syScale);
     const r = t.isBoss ? 30 : (t.isMs ? 26 : 20);
+    aimX = sx;
+    aimY = sy;
     ctx.fillStyle = t.isBoss ? '#ff2a55' : (t.isEnemy ? '#ff5430' : '#f2b84b');
     ctx.fillRect(sx - r, sy - r, 8, 2); ctx.fillRect(sx - r, sy - r, 2, 8);
     ctx.fillRect(sx + r - 8, sy - r, 8, 2); ctx.fillRect(sx + r - 2, sy - r, 2, 8);
@@ -11213,7 +11320,7 @@ function drawHud(frame) {
     ctx.fillRect(sx - 24, sy - r - 10, Math.round(48 * hpR), 5);
 
     ctx.font = '700 11px Consolas, "Microsoft JhengHei", monospace';
-    const tag = `LOCK // ${t.label}`;
+    const tag = t.isBoss ? 'LOCK' : `LOCK // ${t.label}`;
     const tw = Math.ceil(ctx.measureText(tag).width) + 12;
     drawPixelBox(ctx, sx + r + 6, sy - 11, tw, 18, '#10161e', t.isEnemy ? '#ff5430' : '#f2b84b');
     ctx.fillStyle = t.isEnemy ? '#ff9c80' : '#ffe098';
@@ -11225,16 +11332,13 @@ function drawHud(frame) {
   const cockpitScale = rawViewScale;
   const cw = viewCssW / cockpitScale;
   const ch = viewCssH / cockpitScale;
-  const wl = getLocalizedWeaponLabel(unit);
-
   const HUD_ALPHA = 0.95;
   ctx.save();
   ctx.scale(cockpitScale, cockpitScale);
   ctx.globalAlpha = HUD_ALPHA;
 
-  // Top-Left Unit Portrait Chip removed on both PC & Mobile for maximum unobstructed battlefield!
-  // Mobile Touch Mode moves Wave/Kills into the bottom cockpit console, so top starts cleanly at y=8 for Boss bars.
-  let bossHudBottomY = 8;
+  // Touch mode already shows wave and kill counts in the bottom cockpit.
+  let bossTop = 8;
   if (!touchHudMode) {
     const hw = 342;
     const hh = 25;
@@ -11255,138 +11359,36 @@ function drawHud(frame) {
     ctx.textAlign = 'right';
     ctx.fillText(t('hud.total', { total: state.totalKills }), hx + hw - 10, 17);
     ctx.textAlign = 'left';
-    bossHudBottomY = hh + 6;
+    bossTop = hh + 6;
   }
 
-  const livingBosses = getLivingBosses();
-  if (livingBosses.length > 0) {
-    const multi = livingBosses.length > 1;
-    const bw = Math.min(multi ? 386 : 400, cw - 36);
-    const bh = multi ? 34 : 40;
-    const bGap = 4;
-    const bxx = Math.round(cw * 0.5 - bw * 0.5);
-    const pSz = bh - 8;
-    const bossStartY = bossHudBottomY;
-    for (let bi = 0; bi < livingBosses.length; bi++) {
-      const b = livingBosses[bi];
-      const byy = bossStartY + bi * (bh + bGap);
-      const bPts = [
-        [bxx + 9, byy], [bxx + bw - 9, byy], [bxx + bw, byy + 9],
-        [bxx + bw, byy + bh - 5], [bxx + bw - 5, byy + bh], [bxx + 5, byy + bh],
-        [bxx, byy + bh - 5], [bxx, byy + 9],
-      ];
-      drawArmorPlate(
-        ctx, bPts, byy, byy + bh,
-        b.isMegaBoss ? '#321c22' : '#2b191e',
-        b.isMegaBoss ? '#221318' : '#1d1115',
-        '#130b0e',
-        b.isMegaBoss ? '#e0a84c' : '#c85868',
-        1.6
-      );
-      drawHudLedSlit(ctx, bxx + 12, byy + 1, 38, 2, b.isMegaBoss ? '#f0ca68' : '#e06878');
-      const bPort = getPixelPortrait(b.portraitKey);
-      if (bPort) {
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(bPort, bxx + 6, byy + 4, pSz, pSz);
-        ctx.strokeStyle = b.isMegaBoss ? '#e0bd68' : '#d46878';
-        ctx.lineWidth = 1.1;
-        ctx.strokeRect(bxx + 6, byy + 4, pSz, pSz);
-      }
-      const tx0 = bxx + pSz + 13;
-      ctx.font = multi ? '900 10px Consolas, "Microsoft JhengHei", monospace' : '900 11px Consolas, "Microsoft JhengHei", monospace';
-      ctx.fillStyle = b.isMegaBoss ? '#f2d478' : '#f29aa6';
-      const bPrefix = b.isMegaBoss ? t('hud.megaboss_prefix') : t('hud.boss_prefix');
-      ctx.fillText(`${bPrefix} // ${b.label}`, tx0, byy + (multi ? 12 : 14));
-      const isBroken = (b.armorBreakTimer || 0) > 0;
-      const hasRDef = !isBroken && (b.rangedArmorPct || 0) > 0;
-      ctx.textAlign = 'right';
-      if (isBroken) {
-        ctx.fillStyle = '#f2c458';
-        ctx.fillText(`[${t('hud.armor_break')}] ${Math.ceil(b.hp)}/${b.maxHp}`, bxx + bw - 10, byy + (multi ? 12 : 14));
-      } else if (hasRDef) {
-        ctx.fillStyle = '#8cc8e8';
-        ctx.fillText(`[${t('hud.ranged_def', { pct: Math.round(b.rangedArmorPct * 100) })}] ${Math.ceil(b.hp)}/${b.maxHp}`, bxx + bw - 10, byy + (multi ? 12 : 14));
-      } else {
-        ctx.fillStyle = '#eedce0';
-        ctx.fillText(`${Math.ceil(b.hp)}/${b.maxHp}`, bxx + bw - 10, byy + (multi ? 12 : 14));
-      }
-      ctx.textAlign = 'left';
-      drawHudSegBar(
-        ctx, tx0, byy + (multi ? 18 : 22), bw - (tx0 - bxx) - 10, multi ? 8 : 10,
-        b.hp / b.maxHp, 24,
-        isBroken ? '#f0aa3c' : (b.isMegaBoss ? '#e86842' : '#e64c62'),
-        'rgba(42, 20, 26, 0.92)', 2.4
-      );
-    }
-    bossHudBottomY = bossStartY + livingBosses.length * (bh + bGap) + 3;
+  const locked = state.lockedTarget;
+  if (locked?.isBoss && locked.hp > 0 && state.activeBosses.includes(locked)) {
+    state.hudBoss = locked;
+  } else if (!state.hudBoss || state.hudBoss.hp <= 0) {
+    state.hudBoss = state.activeBosses[0] || null;
   }
-
-  // Mega-Boss Intruder Flagship Objective Bar (SCV-70 White Base / Char's Chibe Cruiser)
-  if (isSpaceMap() && whiteBaseEvent && whiteBaseEvent.hp > 0 && !whiteBaseEvent.retreating) {
-    const wb = whiteBaseEvent;
-    const isChibe = wb.shipId === 'ship_chibe';
-    const wbW = Math.min(358, cw - 36);
-    const wbH = 31;
-    const wbX = Math.round(cw * 0.5 - wbW * 0.5);
-    const wbY = bossHudBottomY;
-    drawArmorPlate(
-      ctx,
-      [[wbX + 7, wbY], [wbX + wbW - 7, wbY], [wbX + wbW, wbY + 7], [wbX + wbW, wbY + wbH], [wbX, wbY + wbH], [wbX, wbY + 7]],
-      wbY, wbY + wbH,
-      isChibe ? '#2a1d19' : '#2a1820',
-      isChibe ? '#1c1412' : '#1d1016',
-      '#120d0c',
-      isChibe ? '#b8684c' : '#c86082',
-      1.4
-    );
-    const spsz = wbH - 6;
-    const wbPort = getPixelPortrait(wb.portraitKey || 'whitebase');
-    if (wbPort) {
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(wbPort, wbX + 5, wbY + 3, spsz, spsz);
-      ctx.strokeStyle = isChibe ? '#c88c70' : '#d48ca4';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(wbX + 5, wbY + 3, spsz, spsz);
-    }
-    const stx = wbX + spsz + 11;
-    ctx.font = '700 9.5px Consolas, "Microsoft JhengHei", monospace';
-    ctx.fillStyle = isChibe ? '#e0b8a0' : '#eab0c4';
-    ctx.fillText(`擊退目標 // ${wb.label} · 額外BUFF`, stx, wbY + 11.5);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#ecd6a8';
-    ctx.fillText(`${Math.ceil(wb.hp)}/${wb.maxHp}`, wbX + wbW - 9, wbY + 11.5);
-    ctx.textAlign = 'left';
-    drawHudSegBar(ctx, stx, wbY + 18, wbW - (stx - wbX) - 9, 7, wb.hp / wb.maxHp, 20, isChibe ? '#e06c44' : '#e05892', 'rgba(40, 22, 18, 0.92)', 2);
-    bossHudBottomY = wbY + wbH + 4;
-  }
-
-  if (state.waveBannerTimer > 0 && state.countdownTimer <= 0) {
-    const a = clamp(state.waveBannerTimer / 0.6, 0, 1);
+  const space = isSpaceMap();
+  const ship = space && whiteBaseEvent?.hp > 0 && !whiteBaseEvent.retreating ? whiteBaseEvent : null;
+  const warning = space && spaceBeamSweeps.some((sw) => sw.age < sw.warnDur);
+  const banner = state.waveBannerTimer > 0 && state.countdownTimer <= 0;
+  if (state.hudBoss || ship || warning || banner) {
+    // Keep text legible on short screens even when the cockpit is scaled down.
+    const compact = touchHudMode || viewCssW <= 920 || viewCssH <= 540;
+    const scale = compact ? clamp(cockpitScale, 0.9, 1.1) : Math.max(1, cockpitScale);
+    const margin = Math.max(safeInsetLeft, safeInsetRight, touchHudMode ? 90 : 12);
+    const width = Math.max(220, (viewCssW - margin * 2) / scale);
+    const top = Math.ceil(Math.max(safeInsetTop + 4, bossTop * cockpitScale) / scale);
     ctx.save();
-    ctx.globalAlpha = a * HUD_ALPHA;
-    ctx.font = '700 12px Consolas, "Microsoft JhengHei", monospace';
-    const tw = Math.ceil(ctx.measureText(state.waveBannerText).width) + 28;
-    const bxx = Math.round(cw * 0.5 - tw * 0.5);
-    const byy = bossHudBottomY;
-    drawArmorPlate(ctx, [[bxx + 6, byy], [bxx + tw - 6, byy], [bxx + tw, byy + 6], [bxx + tw, byy + 26], [bxx + tw - 6, byy + 26], [bxx + 6, byy + 26], [bxx, byy + 26], [bxx, byy + 6]], byy, byy + 26, '#232a33', '#161b22', '#10141a', '#d8a650', 1.3);
-    ctx.fillStyle = '#f2da9e';
-    ctx.fillText(state.waveBannerText, bxx + 14, byy + 17);
-    ctx.restore();
-  }
-
-  // Pulsing Warship Mega-Particle Beam Sweep Warning Strip
-  if (isSpaceMap() && spaceBeamSweeps.some((sw) => sw.age < sw.warnDur)) {
-    const pulse = 0.58 + 0.42 * Math.abs(Math.sin(state.time * 12));
-    ctx.save();
-    ctx.globalAlpha = pulse * HUD_ALPHA;
-    ctx.font = '700 11.5px Consolas, "Microsoft JhengHei", monospace';
-    const warnTxt = `${t('space.beam_warn')}  ·  ${t('space.ambac')}`;
-    const tw = Math.ceil(ctx.measureText(warnTxt).width) + 28;
-    const bxx = Math.round(cw * 0.5 - tw * 0.5);
-    const byy = bossHudBottomY + (state.waveBannerTimer > 0 ? 31 : 0);
-    drawArmorPlate(ctx, [[bxx + 6, byy], [bxx + tw - 6, byy], [bxx + tw, byy + 6], [bxx + tw, byy + 24], [bxx, byy + 24], [bxx, byy + 6]], byy, byy + 24, '#321420', '#220e16', '#15090e', '#e05888', 1.4);
-    ctx.fillStyle = '#ffd2e4';
-    ctx.fillText(warnTxt, bxx + 14, byy + 16);
+    ctx.scale(scale / cockpitScale, scale / cockpitScale);
+    ctx.translate((viewCssW / scale - width) / 2, 0);
+    drawBossHud(ctx, {
+      bosses: state.activeBosses, primary: state.hudBoss, ship, compact, width, top,
+      aimOffsetX: (aimX - viewCssW / 2) / scale, aimY: aimY / scale,
+      banner: banner ? state.waveBannerText : '',
+      warning: warning ? `${t('space.beam_warn')}  ·  ${t('space.ambac')}` : '',
+      opacity: warning ? 0.75 + 0.25 * Math.abs(Math.sin(state.time * 12)) : clamp(state.waveBannerTimer / 0.6, 0, 1),
+    });
     ctx.restore();
   }
 
@@ -11429,84 +11431,6 @@ function drawHud(frame) {
     ctx.restore();
   }
 
-  // Freedom Gundam Sky-Drop Cutscene Letterbox, Landing Beacon & Beam Shaft
-  if (state.freedomIntro) {
-    const fi = state.freedomIntro;
-    const tImpact = fi.durLock + fi.durDescend;
-    const tEnd = tImpact + fi.durHold;
-    const enter = clamp(fi.t / 0.22, 0, 1);
-    const exit = clamp((tEnd - fi.t) / 0.28, 0, 1);
-    const barAmt = Math.min(enter, exit);
-    const barH = Math.round(44 * uiScale * barAmt);
-
-    if (fi.t < tImpact + 0.35) {
-      const lp = worldToScreen(fi.landX, fi.landY, fi.landZ, frame.camX, frame.camY, frame.zoom);
-      const lx = lp.x * sxScale, ly = lp.y * syScale;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      if (fi.t < tImpact) {
-        const pulse = 0.55 + 0.45 * Math.sin(fi.t * 28);
-        const rx = (28 + (fi.t < fi.durLock ? (1 - fi.t / fi.durLock) * 44 : 4)) * frame.zoom * sxScale;
-        const ry = rx * SIN_E;
-        ctx.strokeStyle = fi.isJustice
-          ? `rgba(255, 118, 168, ${(0.85 * pulse).toFixed(3)})`
-          : `rgba(110, 232, 255, ${(0.85 * pulse).toFixed(3)})`;
-        ctx.lineWidth = Math.max(2, 2.8 * uiScale);
-        ctx.beginPath(); ctx.ellipse(lx, ly, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.65 * pulse).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1, 1.4 * uiScale);
-        ctx.beginPath(); ctx.ellipse(lx, ly, rx * 0.55, ry * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
-        const beamW = (fi.t < fi.durLock ? 10 : 28) * uiScale * (0.85 + 0.15 * Math.sin(fi.t * 42));
-        const grad = ctx.createLinearGradient(lx - beamW, 0, lx + beamW, 0);
-        grad.addColorStop(0, fi.isJustice ? 'rgba(255, 72, 138, 0)' : 'rgba(52, 196, 255, 0)');
-        grad.addColorStop(0.5, fi.t < fi.durLock
-          ? (fi.isJustice ? 'rgba(255, 148, 190, 0.36)' : 'rgba(130, 238, 255, 0.36)')
-          : (fi.isJustice ? 'rgba(255, 224, 238, 0.65)' : 'rgba(220, 250, 255, 0.65)'));
-        grad.addColorStop(1, fi.isJustice ? 'rgba(255, 72, 138, 0)' : 'rgba(52, 196, 255, 0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(lx - beamW, 0, beamW * 2, ly);
-      } else {
-        const flA = clamp(1 - (fi.t - tImpact) / 0.35, 0, 1);
-        const rad = (75 + (fi.t - tImpact) * 380) * uiScale;
-        const rg = ctx.createRadialGradient(lx, ly, 4, lx, ly, rad);
-        rg.addColorStop(0, `rgba(255, 255, 255, ${(flA * 0.85).toFixed(3)})`);
-        rg.addColorStop(0.4, fi.isJustice
-          ? `rgba(255, 112, 166, ${(flA * 0.52).toFixed(3)})`
-          : `rgba(92, 224, 255, ${(flA * 0.52).toFixed(3)})`);
-        rg.addColorStop(1, fi.isJustice ? 'rgba(255, 68, 132, 0)' : 'rgba(52, 180, 255, 0)');
-        ctx.fillStyle = rg;
-        ctx.beginPath(); ctx.arc(lx, ly, rad, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    if (barH > 0) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(4, 7, 12, 0.94)';
-      ctx.fillRect(0, 0, viewCssW, barH);
-      ctx.fillRect(0, viewCssH - barH, viewCssW, barH);
-      ctx.fillStyle = fi.isJustice ? 'rgba(255, 120, 168, 0.72)' : 'rgba(110, 218, 255, 0.68)';
-      ctx.fillRect(0, barH - 2, viewCssW, 2);
-      ctx.fillRect(0, viewCssH - barH, viewCssW, 2);
-      if (barAmt > 0.45) {
-        ctx.globalAlpha = clamp((barAmt - 0.45) / 0.45, 0, 1);
-        ctx.font = `900 ${Math.max(11, Math.round(16 * uiScale))}px Consolas, "Microsoft JhengHei", sans-serif`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = fi.isJustice ? '#ff9ec2' : '#9cd8ff';
-        const dropLabel = fi.isJustice
-          ? (fi.useMeteor
-            ? '⚠ METEOR INTERCEPT // ZGMF-X09A 正義鋼彈（流星裝備） 降臨'
-            : '⚠ METEOR INTERCEPT // ZGMF-X09A 正義鋼彈 降臨')
-          : (fi.useMeteor
-            ? '⚠ METEOR INTERCEPT // ZGMF-X10A 自由鋼彈（流星裝備） 降臨'
-            : '⚠ METEOR INTERCEPT // ZGMF-X10A 自由鋼彈 降臨');
-        ctx.fillText(dropLabel, 18 * uiScale, barH * 0.5);
-      }
-      ctx.restore();
-    }
-  }
-
   // Touch buttons sit above the compact cockpit. Keep wave info in the bottom row.
   if (touchHudMode) {
     drawBattleCockpit(touchCoreWidth, null, [
@@ -11537,6 +11461,7 @@ function drawHud(frame) {
   }
 
   // Slot 1: Primary Ranged
+  const wl = getLocalizedWeaponLabel(unit);
   const act1 = mech.weapon === 1;
   const auto1 = state.autoFireMg;
   const reloading1 = mech.reloadTimer > 0;
@@ -11756,7 +11681,7 @@ function isInputCodeHeld(code) {
 }
 
 function dispatchPcBoundInput(code, map) {
-  if (!code || !map) return;
+  if (!code || !map || state.freedomIntro) return;
   if (code === map.fire1) {
     state.quickReturnWeapon = null;
     state.quickReturnTimer = 0;
@@ -12195,6 +12120,8 @@ function pollGamepad(dt) {
         tabs[next].click();
       }
     }
+  } else if (state.mode === 'playing' && state.freedomIntro && !state.paused) {
+    if (justPressed(9)) openPauseMenu();
   } else if (state.mode === 'playing' && !state.paused && !state.gameOver && !state.dying) {
     clearGamepadFocus();
     // Pause (Start = Btn 9)

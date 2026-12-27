@@ -152,7 +152,11 @@ function ensureGenerated(key) {
   if (key === 'emblem_zaft') { const c = makeFactionEmblem('zaft'); portraitCache.set(key, c); return c; }
   if (key === 'emblem_orb') { const c = makeFactionEmblem('orb'); portraitCache.set(key, c); return c; }
   const unit = PLAYABLE_UNITS[key];
-  if (unit) return makeSdUnitPortraitFallback(unit);
+  if (unit) {
+    const fallback = makeSdUnitPortraitFallback(unit);
+    portraitCache.set(key, fallback);
+    return fallback;
+  }
   return null;
 }
 

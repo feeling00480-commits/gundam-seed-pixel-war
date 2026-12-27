@@ -267,16 +267,27 @@ export function drawHudLedSlit(ctx, x, y, w, h, col = '#b8c8d8') {
 export function drawHudSegBar(ctx, x, y, w, h, ratio, count, colOn, colOff = 'rgba(28, 34, 42, 0.90)', skew = 2) {
   const gap = 1.8;
   const sw = (w - gap * (count - 1)) / count;
-  const lit = Math.round(clamp(ratio, 0, 1) * count);
+  const lit = ratio > 0 ? Math.max(1, Math.round(clamp(ratio, 0, 1) * count)) : 0;
+  // Batch adjacent segments of the same color into a single canvas path.
+  ctx.beginPath();
   for (let i = 0; i < count; i++) {
-    const sx = x + i * (sw + gap);
-    hudPoly(ctx, [[sx + skew, y], [sx + sw + skew, y], [sx + sw, y + h], [sx, y + h]]);
-    ctx.fillStyle = i < lit ? colOn : colOff;
-    ctx.fill();
-    if (i < lit) {
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      ctx.fillRect(sx + skew, y, sw, 1.1);
+    if (i === lit && i > 0) {
+      ctx.fillStyle = colOn;
+      ctx.fill();
+      ctx.beginPath();
     }
+    const sx = x + i * (sw + gap);
+    ctx.moveTo(sx + skew, y);
+    ctx.lineTo(sx + sw + skew, y);
+    ctx.lineTo(sx + sw, y + h);
+    ctx.lineTo(sx, y + h);
+    ctx.closePath();
+  }
+  ctx.fillStyle = lit === count ? colOn : colOff;
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  for (let i = 0; i < lit; i++) {
+    ctx.fillRect(x + i * (sw + gap) + skew, y, sw, 1.1);
   }
 }
 

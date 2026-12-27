@@ -9,16 +9,20 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="GUNDAM" />
   <link rel="icon" type="image/png" sizes="64x64" href="./assets/icons/favicon-64.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/icon-180.png" />
-  <link rel="manifest" href="./manifest.webmanifest?v=1.4.2" />
-  <title>機動戦士ガンダムSEED // 赫利奧波利斯市街</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/seed-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/seed-180.png" />
+  <link rel="manifest" href="./manifest.webmanifest?v=1.4.3" />
+  <title>機動戦士ガンダムSEED</title>
   <style>
     :root {
       --ui-scale: 1;
       --pc-scale: 1;
       --sai-left: env(safe-area-inset-left, 0px);
+      --sai-top: env(safe-area-inset-top, 0px);
       --sai-right: env(safe-area-inset-right, 0px);
+      --touch-action-edge: max(clamp(20px, 4.8vw, 44px), calc(env(safe-area-inset-right) * 0.5 + 9px));
+      --touch-action-size: clamp(54px, 14.8vmin, 76px);
+      --touch-action-gap: clamp(14px, 3.8vmin, 22px);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     html, body {
@@ -1587,7 +1591,6 @@
 
     /* ================= MOBILE / TABLET RESPONSIVE & TOUCH CONTROLS ================= */
     #touch-controls {
-      --touch-action-edge: max(clamp(20px, 4.8vw, 44px), calc(env(safe-area-inset-right) * 0.5 + 9px));
       position: fixed;
       inset: 0;
       z-index: 26;
@@ -1598,6 +1601,13 @@
     }
     #touch-controls.active {
       display: block;
+    }
+    #touch-controls.intruder-intro #touch-action-pad,
+    #touch-controls.intruder-intro #touch-joy-zone {
+      display: none;
+    }
+    #touch-controls.intruder-intro #touch-btn-pause {
+      background: #0e141c;
     }
     #touch-joy-zone {
       position: fixed;
@@ -1690,14 +1700,11 @@
     .touch-row {
       display: flex;
       align-items: center;
-      gap: clamp(14px, 3.8vmin, 22px);
+      gap: var(--touch-action-gap);
       pointer-events: none;
     }
     .touch-row-top {
       margin-right: 4px;
-    }
-    .touch-row-bot {
-      gap: clamp(14px, 3.8vmin, 22px);
     }
     .touch-btn {
       pointer-events: auto;
@@ -1723,8 +1730,8 @@
       height: clamp(42px, 11.5vmin, 58px);
     }
     .touch-btn.a-btn {
-      width: clamp(54px, 14.8vmin, 76px);
-      height: clamp(54px, 14.8vmin, 76px);
+      width: var(--touch-action-size);
+      height: var(--touch-action-size);
       background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.18), rgba(16, 22, 30, 0.42));
     }
     .touch-btn svg {
@@ -2438,13 +2445,16 @@
       100% { transform: scaleY(0.36); }
     }
 
-    /* 2. Bottom-Center Translucent Movie-Subtitle Strip (Resolution-Independent via --ui-scale!) */
+    /* Subtitles sit in the lower middle with clearance above the cockpit. */
     .comms-sub-bar {
+      --comms-hud-height: var(--desktop-hud-height, 0px);
       position: fixed;
-      left: 50%;
-      bottom: calc(114px * var(--ui-scale));
-      width: min(calc(820px * var(--ui-scale)), 78vw);
-      transform: translate3d(-50%, 10px, 0);
+      left: max(12px, var(--sai-left));
+      right: max(12px, var(--sai-right));
+      bottom: max(23vh, calc(var(--comms-hud-height) + 18px), calc(env(safe-area-inset-bottom) + 12px));
+      max-width: min(calc(820px * var(--ui-scale)), 78vw);
+      margin-inline: auto;
+      transform: translateY(10px);
       padding: calc(7px * var(--ui-scale)) calc(60px * var(--ui-scale)) calc(10px * var(--ui-scale));
       background: linear-gradient(
         90deg,
@@ -2458,7 +2468,7 @@
       text-align: center;
     }
     #boss-comms.open .comms-sub-bar {
-      transform: translate3d(-50%, 0, 0);
+      transform: translateY(0);
     }
     .comms-sub-head {
       display: flex;
@@ -2527,7 +2537,7 @@
       100% { opacity: 1; }
     }
 
-    /* Mobile Landscape Touch-Mode Layout: Portrait under Pause button, Subtitle at Bottom-Center between thumbs! */
+    /* On touch screens, leave room for the action buttons to the right of the subtitles. */
     #boss-comms.touch-mode .comms-holo-stage {
       top: max(48px, calc(env(safe-area-inset-top) + 44px));
       right: max(10px, env(safe-area-inset-right));
@@ -2540,9 +2550,10 @@
     #boss-comms.touch-mode .comms-eq { height: 16px; gap: 2px; right: 6px; bottom: 5px; padding: 2px 4px; }
     #boss-comms.touch-mode .comms-eq span { width: 2.5px; }
     #boss-comms.touch-mode .comms-sub-bar {
-      bottom: max(8px, env(safe-area-inset-bottom));
-      left: 44%;
-      width: min(470px, 56vw);
+      --comms-hud-height: var(--touch-hud-height, 0px);
+      left: max(18vw, var(--sai-left));
+      right: max(var(--sai-right), calc(var(--touch-action-edge) + 3 * var(--touch-action-size) + 2 * var(--touch-action-gap) + 12px));
+      max-width: 470px;
       padding: 4px 24px 6px;
     }
     #boss-comms.touch-mode .comms-sub-head { padding-bottom: 2px; margin-bottom: 4px; gap: 6px; border-bottom-width: 1.5px; }
@@ -3365,6 +3376,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/game.js?v=2.0.1"></script>
+  <script type="module" src="./src/game.js?v=2.0.2"></script>
 </body>
 </html>
