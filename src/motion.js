@@ -547,6 +547,13 @@ function pickSdAction(rig, input) {
     if (has('boost')) return { key: 'boost', ...actions.boost };
     if (has('meleeDash')) return { key: 'meleeDash', ...actions.meleeDash };
   }
+  if (input.firePoseSlot === 4 || (input.shoot4Timer || 0) > 0 || (input.weapon === 4 && input.hangarAttack)) {
+    if (input.air > 0.25 && has('shoot4Air')) return { key: 'shoot4Air', ...actions.shoot4Air };
+    if (input.dash > 0.25 && has('shoot4Dash')) return { key: 'shoot4Dash', ...actions.shoot4Dash };
+    if (input.speed > 10 && has('shoot4Run')) return { key: 'shoot4Run', ...actions.shoot4Run };
+    if (has('shoot4')) return { key: 'shoot4', ...actions.shoot4 };
+    if (has('shoot3')) return { key: 'shoot3', ...actions.shoot3 };
+  }
   if (input.firePoseSlot === 3 || (input.shoot3Timer || 0) > 0 || (input.weapon === 3 && input.hangarAttack)) {
     if (input.air > 0.25 && has('shoot3Air')) return { key: 'shoot3Air', ...actions.shoot3Air };
     if (input.dash > 0.25 && has('shoot3Dash')) return { key: 'shoot3Dash', ...actions.shoot3Dash };
@@ -688,13 +695,16 @@ function evalSdAnimatedPose(rig, input, advanceBlend = false) {
   const isShoot1 = Boolean(action && action.key.startsWith('shoot1'));
   const isShoot2 = Boolean(action && action.key.startsWith('shoot2'));
   const isShoot3 = Boolean(action && action.key.startsWith('shoot3'));
-  const isShootAction = isShoot1 || isShoot2 || isShoot3;
-  const fireTime = isShoot3
-    ? (rigMeta.muzzleNodes?.slot3FireTime || 0.18)
-    : (isShoot2
-      ? (rigMeta.muzzleNodes?.slot2FireTime || 0.18)
-      : (rigMeta.muzzleNodes?.slot1FireTime || 0.12));
-  const loopClip = action ? ((input.hangarAttack && isShootAction) ? true : (action.directSwing ? false : action.loop)) : false;
+  const isShoot4 = Boolean(action && action.key.startsWith('shoot4'));
+  const isShootAction = isShoot1 || isShoot2 || isShoot3 || isShoot4;
+  const fireTime = isShoot4
+    ? (rigMeta.muzzleNodes?.slot4FireTime || 0.24)
+    : (isShoot3
+      ? (rigMeta.muzzleNodes?.slot3FireTime || 0.18)
+      : (isShoot2
+        ? (rigMeta.muzzleNodes?.slot2FireTime || 0.18)
+        : (rigMeta.muzzleNodes?.slot1FireTime || 0.12)));
+  const loopClip = action ? ((input.hangarAttack && isShootAction) ? false : (action.directSwing ? false : action.loop)) : false;
 
   let blendPrev = null;
   let blendW = 1.0;
@@ -813,16 +823,23 @@ function evalSdAnimatedPose(rig, input, advanceBlend = false) {
   const useSlot2Ranged = activeSlot === 2 && Boolean(muzzleIdx.slot2List?.length);
   let hideMask = (activeSlot === 2 || input.swing >= 0)
     ? (useSlot2Ranged ? hideSets.slot3 : hideSets.slot2)
-    : (activeSlot === 3 ? hideSets.slot3 : hideSets.slot1);
+    : (activeSlot === 4 ? (hideSets.slot4 || hideSets.slot3) : (activeSlot === 3 ? hideSets.slot3 : hideSets.slot1));
   if (input.funnelsDeployed && hideSets.funnel) {
     const merged = new Uint8Array(hideMask.length);
     for (let i = 0; i < merged.length; i++) merged[i] = hideMask[i] | hideSets.funnel[i];
     hideMask = merged;
   }
+  if (input.fatumDeployed && hideSets.fatum) {
+    const merged = new Uint8Array(hideMask.length);
+    for (let i = 0; i < merged.length; i++) merged[i] = hideMask[i] | hideSets.fatum[i];
+    hideMask = merged;
+  }
 
-  const rawList = activeSlot === 3
-    ? (muzzleIdx.slot3List || [])
-    : (useSlot2Ranged ? muzzleIdx.slot2List : (muzzleIdx.slot1List || []));
+  const rawList = activeSlot === 4
+    ? (muzzleIdx.slot4List || muzzleIdx.slot3List || [])
+    : (activeSlot === 3
+      ? (muzzleIdx.slot3List || [])
+      : (useSlot2Ranged ? muzzleIdx.slot2List : (muzzleIdx.slot1List || [])));
   const muzzles = [];
   for (const idx of rawList) {
     if (idx >= 0 && worldMats[idx] && !hideMask[idx]) {
@@ -830,9 +847,11 @@ function evalSdAnimatedPose(rig, input, advanceBlend = false) {
     }
   }
   if (muzzles.length === 0) {
-    let mNodeIdx = (activeSlot === 3 && muzzleIdx.slot3 >= 0)
-      ? muzzleIdx.slot3
-      : (useSlot2Ranged && muzzleIdx.slot2 >= 0 ? muzzleIdx.slot2 : muzzleIdx.slot1);
+    let mNodeIdx = (activeSlot === 4 && muzzleIdx.slot4 >= 0)
+      ? muzzleIdx.slot4
+      : ((activeSlot === 3 && muzzleIdx.slot3 >= 0)
+        ? muzzleIdx.slot3
+        : (useSlot2Ranged && muzzleIdx.slot2 >= 0 ? muzzleIdx.slot2 : muzzleIdx.slot1));
     if (mNodeIdx < 0) mNodeIdx = muzzleIdx.handR;
     muzzles.push(
       (mNodeIdx >= 0 && worldMats[mNodeIdx])
@@ -843,6 +862,48 @@ function evalSdAnimatedPose(rig, input, advanceBlend = false) {
   const muzzle = muzzles[0];
 
   return { worldMats, hideMask, rWorld, scale, cx, cz, groundY, ex, ey, ez, muzzle, muzzles, toWorldPt };
+}
+
+export function drawSdSubtree(draws, models, unitId, maskKey, rootKey, opts = {}) {
+  const rig = models?.[unitId]?.inspection;
+  if (!rig?.isSdAnimated) return false;
+  const mask = rig.hideSets?.[maskKey];
+  const rootIdx = rig[rootKey];
+  if (!mask || !(rootIdx >= 0)) return false;
+  const { nodes, topo, rigMeta } = rig;
+  const numNodes = nodes.length;
+  const localMat = new Float32Array(16);
+  const worldMats = Array.from({ length: numNodes }, () => new Float32Array(16));
+  for (let ti = 0; ti < topo.length; ti++) {
+    const i = topo[ti];
+    trsToM4Col(nodes[i].baseT, nodes[i].baseR, nodes[i].baseS, localMat);
+    const p = nodes[i].parent;
+    if (p >= 0) mulM4Col(worldMats[p], localMat, worldMats[i]);
+    else worldMats[i].set(localMat);
+  }
+  const rW = worldMats[rootIdx];
+  const rcx = rW[12], rcy = rW[13], rcz = rW[14];
+  const scale = (rigMeta.scale || 1.5) * (opts.scaleMult || 1.0);
+  const rWorld = rot((opts.yaw ?? half) - half, opts.pitch || 0, opts.roll || 0);
+  const ex = opts.x || 0, ey = opts.y || 0, ez = opts.z || 0;
+  const hitFlash = opts.hitFlash || 0;
+  const rigTint = opts.rigTint || null;
+  let count = 0;
+  for (let i = 0; i < numNodes; i++) {
+    const m = nodes[i].mesh;
+    if (!m || !mask[i]) continue;
+    const W = worldMats[i];
+    const rEng = [
+      W[0], W[2], W[1],
+      W[8], W[10], W[9],
+      W[4], W[6], W[5],
+    ];
+    const tEng = [(W[12] - rcx) * scale, (W[14] - rcz) * scale, (W[13] - rcy) * scale];
+    const wp = move([ex, ey, ez], rWorld, tEng);
+    draws.push({ mesh: m, x: wp[0], y: wp[1], z: wp[2], rot: mulRot3(rWorld, rEng), voxelSize: scale, hitFlash, rigTint });
+    count++;
+  }
+  return count > 0;
 }
 
 export function combatPose(models,id,input) {

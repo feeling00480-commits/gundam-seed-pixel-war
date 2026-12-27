@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="96" viewBox="0 0 240 96">
+  <defs>
+    <filter id="glow" x="-15%" y="-25%" width="130%" height="150%">
+      <feGaussianBlur stdDeviation="2.0" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2f4150"/>
+      <stop offset="50%" stop-color="#192530"/>
+      <stop offset="100%" stop-color="#101820"/>
+    </linearGradient>
+    <linearGradient id="needle" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#d8f2ff" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#a8dcf8" stop-opacity="0.1"/>
+    </linearGradient>
+  </defs>
+  <g filter="url(#glow)" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Three parallel thin beam needles firing left -->
+    <polygon points="154,19 20,21 12,22 20,23 154,25" fill="url(#needle)"/>
+    <polygon points="122,45 10,47 3,48 10,49 122,51" fill="url(#needle)"/>
+    <polygon points="154,71 20,73 12,74 20,75 154,77" fill="url(#needle)"/>
+
+    <!-- Tiny emitter star flares -->
+    <circle cx="154" cy="22" r="3.4" fill="#ffffff" opacity="0.9"/>
+    <circle cx="122" cy="48" r="3.8" fill="#ffffff" opacity="0.95"/>
+    <circle cx="154" cy="74" r="3.4" fill="#ffffff" opacity="0.9"/>
+
+    <!-- Top-right conical DRAGOON funnel pod -->
+    <g transform="translate(154,22)">
+      <polygon points="0,-5 16,-11 54,-11 70,-5 70,5 54,11 16,11 0,5" fill="url(#body)" stroke="#e4f4ff" stroke-width="2.0"/>
+      <line x1="16" y1="-11" x2="16" y2="11" stroke="#b9dcef" stroke-width="1.2"/>
+      <line x1="36" y1="-11" x2="36" y2="11" stroke="#b9dcef" stroke-width="1.1" opacity="0.75"/>
+      <line x1="54" y1="-11" x2="54" y2="11" stroke="#b9dcef" stroke-width="1.2"/>
+      <line x1="20" y1="0" x2="64" y2="0" stroke="#d8eeff" stroke-width="1.4" opacity="0.8"/>
+      <polygon points="62,-3 68,-6 68,6 62,3" fill="#0f1820" stroke="#c5e5f6" stroke-width="1.0"/>
+    </g>
+
+    <!-- Center-left lead conical DRAGOON funnel pod (triangular formation) -->
+    <g transform="translate(122,48)">
+      <polygon points="0,-5.5 18,-12 60,-12 78,-5.5 78,5.5 60,12 18,12 0,5.5" fill="url(#body)" stroke="#eef8ff" stroke-width="2.2"/>
+      <line x1="18" y1="-12" x2="18" y2="12" stroke="#c6e5f6" stroke-width="1.3"/>
+      <line x1="40" y1="-12" x2="40" y2="12" stroke="#b9dcef" stroke-width="1.1" opacity="0.75"/>
+      <line x1="60" y1="-12" x2="60" y2="12" stroke="#c6e5f6" stroke-width="1.3"/>
+      <line x1="22" y1="0" x2="72" y2="0" stroke="#e8f7ff" stroke-width="1.5" opacity="0.85"/>
+      <polygon points="69,-3.5 75,-6.5 75,6.5 69,3.5" fill="#0f1820" stroke="#d8eeff" stroke-width="1.1"/>
+    </g>
+
+    <!-- Bottom-right conical DRAGOON funnel pod -->
+    <g transform="translate(154,74)">
+      <polygon points="0,-5 16,-11 54,-11 70,-5 70,5 54,11 16,11 0,5" fill="url(#body)" stroke="#e4f4ff" stroke-width="2.0"/>
+      <line x1="16" y1="-11" x2="16" y2="11" stroke="#b9dcef" stroke-width="1.2"/>
+      <line x1="36" y1="-11" x2="36" y2="11" stroke="#b9dcef" stroke-width="1.1" opacity="0.75"/>
+      <line x1="54" y1="-11" x2="54" y2="11" stroke="#b9dcef" stroke-width="1.2"/>
+      <line x1="20" y1="0" x2="64" y2="0" stroke="#d8eeff" stroke-width="1.4" opacity="0.8"/>
+      <polygon points="62,-3 68,-6 68,6 62,3" fill="#0f1820" stroke="#c5e5f6" stroke-width="1.0"/>
+    </g>
+  </g>
+</svg>

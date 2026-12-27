@@ -571,8 +571,8 @@ export async function loadCombatRig(gl,url,opts){
 import { components, bind, skeleton, skeletonFromConfig } from './bind.js';
 
 export async function loadSdUnitRig(gl, code, opts = {}) {
-  const glbUrl = `./assets/models/sd/${code}.glb`;
-  const rigUrl = `./assets/models/sd/${code}.rig.json`;
+  const glbUrl = `./assets/models/sd/${code}.glb?v=2.2`;
+  const rigUrl = `./assets/models/sd/${code}.rig.json?v=2.2`;
   const [core, rigMeta] = await Promise.all([
     parseGlbCore(gl, glbUrl, null),
     fetch(rigUrl, { cache: 'no-store' }).then((r) => {
@@ -722,8 +722,12 @@ export async function loadSdUnitRig(gl, code, opts = {}) {
     slot1: buildHideMask([...(wp.slot1Hide || []), ...alwaysHide]),
     slot2: buildHideMask([...(wp.slot2Hide || []), ...alwaysHide]),
     slot3: buildHideMask([...(wp.slot3Hide || []), ...alwaysHide]),
+    slot4: buildHideMask([...(wp.slot4Hide || wp.slot3Hide || []), ...alwaysHide]),
     funnel: (Array.isArray(wp.funnelHide) && wp.funnelHide.length)
       ? buildHideMask([...wp.funnelHide, ...alwaysHide])
+      : null,
+    fatum: (Array.isArray(wp.fatumHide) && wp.fatumHide.length)
+      ? buildHideMask([...wp.fatumHide])
       : null,
   };
 
@@ -750,6 +754,7 @@ export async function loadSdUnitRig(gl, code, opts = {}) {
   const slot1List = resolveIdxList(mn.slot1List, mn.slot1);
   const slot2List = resolveIdxList(mn.slot2List, mn.slot2);
   const slot3List = resolveIdxList(mn.slot3List, mn.slot3);
+  const slot4List = resolveIdxList(mn.slot4List, mn.slot4);
   const muzzleIdx = {
     slot1: slot1List[0] ?? resolveNodeIdx(mn.slot1),
     slot1List,
@@ -757,9 +762,12 @@ export async function loadSdUnitRig(gl, code, opts = {}) {
     slot2List,
     slot3: slot3List[0] ?? resolveNodeIdx(mn.slot3),
     slot3List,
+    slot4: slot4List[0] ?? resolveNodeIdx(mn.slot4),
+    slot4List,
     saber: resolveNodeIdx(mn.saber),
     handR: resolveIdxList(['BipR03', 'R03_hand', 'R03-hand', 'R04-hand', 'Hammer_Grip', 'BZ_0'], null)[0] ?? -1,
   };
+  const fatumRootIdx = (Array.isArray(wp.fatumHide) && wp.fatumHide[0]) ? resolveNodeIdx(wp.fatumHide[0]) : -1;
 
   const isBeamMelee = opts.isBeamMelee !== false;
   const sl = rigMeta.swordLights || {};
@@ -780,6 +788,7 @@ export async function loadSdUnitRig(gl, code, opts = {}) {
       rigMeta,
       hideSets,
       muzzleIdx,
+      fatumRootIdx,
       swordNodeIdxs,
       saberBladeMesh,
       saberColor,
@@ -987,5 +996,269 @@ function buildInspection(gl,core,id,detailLevel){
   }
   if(id==='gundam')gear.gmShield={...gear.shield,gmShield:true};
   return {bones,limbs,gear};
+}
+
+// ======================== SD 3D STAGE GLB LOADER ========================
+// Loads static flat C.E. stage GLBs (supporting interleaved byteStride accessors),
+// strips ceilings/far skybox geometry, maps glTF Y-up into game Z-up [0..1536],
+// and assigns aPartId=0 so unit black ink outlines stay crisp without dirtying the floor.
+function _stageReadAccessor(gltf, bin, accIdx) {
+  const acc = gltf.accessors[accIdx];
+  const bv = gltf.bufferViews[acc.bufferView];
+  const compCount = acc.type === 'VEC3' ? 3 : acc.type === 'VEC2' ? 2 : acc.type === 'VEC4' ? 4 : 1;
+  const compSize = acc.componentType === 5126 ? 4 : acc.componentType === 5125 ? 4 : acc.componentType === 5123 ? 2 : 1;
+  const stride = bv.byteStride || (compCount * compSize);
+  const base = bin.byteOffset + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+  const dv = new DataView(bin.buffer, base);
+  const count = acc.count;
+  const out = (acc.componentType === 5125)
+    ? new Uint32Array(count * compCount)
+    : (acc.componentType === 5123)
+      ? new Uint16Array(count * compCount)
+      : new Float32Array(count * compCount);
+  for (let i = 0; i < count; i++) {
+    const rowOff = i * stride;
+    for (let c = 0; c < compCount; c++) {
+      const off = rowOff + c * compSize;
+      if (acc.componentType === 5126) out[i * compCount + c] = dv.getFloat32(off, true);
+      else if (acc.componentType === 5125) out[i * compCount + c] = dv.getUint32(off, true);
+      else if (acc.componentType === 5123) out[i * compCount + c] = dv.getUint16(off, true);
+      else out[i * compCount + c] = dv.getUint8(off);
+    }
+  }
+  return out;
+}
+
+function _stageNodeLocalMat(n) {
+  if (n.matrix && n.matrix.length === 16) return new Float32Array(n.matrix);
+  const t = n.translation || [0, 0, 0];
+  const r = n.rotation || [0, 0, 0, 1];
+  const s = n.scale || [1, 1, 1];
+  return trsToM4(t, r, s);
+}
+
+export async function loadSdStageGlb(gl, stageId) {
+  const [metaRes, glbRes] = await Promise.all([
+    fetch(`./assets/maps/sd/${stageId}.stage.json`),
+    fetchModel(`./assets/maps/sd/${stageId}.glb`),
+  ]);
+  if (!metaRes.ok) throw new Error(`Missing stage meta ${stageId}: ${metaRes.status}`);
+  const meta = await metaRes.json();
+  const ab = glbRes instanceof ArrayBuffer ? glbRes : await glbRes.arrayBuffer();
+
+  const dv = new DataView(ab);
+  if (dv.getUint32(0, true) !== 0x46546c67) throw new Error(`Invalid stage GLB ${stageId}`);
+  let off = 12;
+  let gltf = null;
+  let bin = null;
+  while (off < ab.byteLength) {
+    const len = dv.getUint32(off, true);
+    const type = dv.getUint32(off + 4, true);
+    off += 8;
+    if (type === 0x4e4f534a) gltf = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(ab, off, len)));
+    else if (type === 0x004e4942) bin = new Uint8Array(ab, off, len);
+    off += len;
+  }
+  if (!gltf || !bin) throw new Error(`Incomplete stage GLB ${stageId}`);
+
+  const whiteTex = make1x1Tex(gl, [255, 255, 255, 255]);
+  const blackTex = make1x1Tex(gl, [0, 0, 0, 255]);
+
+  // Decode embedded textures with mipmaps for clean smooth stage floors & sand
+  const glTextures = await Promise.all((gltf.images || []).map(async (im) => {
+    try {
+      const bv = gltf.bufferViews[im.bufferView];
+      const bytes = new Uint8Array(bin.buffer, bin.byteOffset + (bv.byteOffset || 0), bv.byteLength);
+      const blob = new Blob([bytes], { type: im.mimeType || 'image/png' });
+      const bmp = await createImageBitmap(blob);
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      return tex;
+    } catch {
+      return whiteTex;
+    }
+  }));
+
+  // Compute full hierarchy world matrices
+  const nodes = gltf.nodes || [];
+  const worldMats = new Array(nodes.length);
+  const ident = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const visit = (ni, parent) => {
+    const m = mulM4(parent, _stageNodeLocalMat(nodes[ni]));
+    worldMats[ni] = m;
+    for (const c of (nodes[ni].children || [])) visit(c, m);
+  };
+  for (const r of (gltf.scenes?.[0]?.nodes || [])) visit(r, ident);
+
+  const scaleXY = meta.scaleXY ?? 0.25;
+  const scaleZ = meta.scaleZ ?? 0.06;
+  const floorY = meta.floorY ?? 0;
+  const clipMinY = meta.clipMinY ?? -1e6;
+  const clipMaxY = meta.clipMaxY ?? 1400;
+  const clipXY = meta.clipXY ?? 3200;
+  const MAP_CX = 768;
+  const MAP_CY = 768;
+  const materials = gltf.materials || [];
+  const textures = gltf.textures || [];
+
+  const opaqueBatches = new Map();
+  const blendBatches = new Map();
+  const waterBatches = new Map();
+  const getOrCreateBatch = (map, matIdx) => {
+    let batch = map.get(matIdx);
+    if (!batch) {
+      const mat = matIdx >= 0 ? materials[matIdx] : null;
+      const pbr = mat?.pbrMetallicRoughness || {};
+      const texIdx = pbr.baseColorTexture?.index;
+      const imgIdx = texIdx != null ? textures[texIdx]?.source : null;
+      const tex = (imgIdx != null && glTextures[imgIdx]) ? glTextures[imgIdx] : whiteTex;
+      const bc = pbr.baseColorFactor || [1, 1, 1, 1];
+      batch = {
+        arr: [],
+        tex,
+        baseColor: [linToSrgb(bc[0]), linToSrgb(bc[1]), linToSrgb(bc[2]), bc[3] ?? 1],
+      };
+      map.set(matIdx, batch);
+    }
+    return batch;
+  };
+
+  for (let ni = 0; ni < nodes.length; ni++) {
+    const n = nodes[ni];
+    if (n.mesh == null || !worldMats[ni]) continue;
+    const m = worldMats[ni];
+    const mesh = gltf.meshes[n.mesh];
+    const nodeName = n.name || mesh.name || '';
+    const isPatchNode = /^Patch_/i.test(nodeName);
+    const isWaterNodeName = /water/i.test(nodeName);
+
+    for (const p of (mesh.primitives || [])) {
+      if (p.attributes?.POSITION == null) continue;
+      const matIdx = p.material ?? -1;
+      const mat = matIdx >= 0 ? materials[matIdx] : null;
+      const pbr = mat?.pbrMetallicRoughness || {};
+      const alphaMode = mat?.alphaMode || 'OPAQUE';
+      const bc = pbr.baseColorFactor || [1, 1, 1, 1];
+
+      const isWater = stageId === 'onogoro' && (matIdx === 70 || isWaterNodeName);
+      // Skip opaque-black BLEND shadow decals (e.g. colony_city mat[22]) that turn streets muddy/dirty
+      if (!isWater && alphaMode === 'BLEND' && bc[0] < 0.08 && bc[1] < 0.08 && bc[2] < 0.08) continue;
+      const isBlend = !isWater && alphaMode === 'BLEND';
+
+      const targetMap = isWater ? waterBatches : (isBlend ? blendBatches : opaqueBatches);
+      const batch = getOrCreateBatch(targetMap, matIdx);
+      const arr = batch.arr;
+      const pos = _stageReadAccessor(gltf, bin, p.attributes.POSITION);
+      const nrm = p.attributes.NORMAL != null ? _stageReadAccessor(gltf, bin, p.attributes.NORMAL) : null;
+      const uv = p.attributes.TEXCOORD_0 != null ? _stageReadAccessor(gltf, bin, p.attributes.TEXCOORD_0) : null;
+      const col0Acc = p.attributes.COLOR_0 != null ? gltf.accessors[p.attributes.COLOR_0] : null;
+      const col0 = col0Acc ? _stageReadAccessor(gltf, bin, p.attributes.COLOR_0) : null;
+      const col0Stride = col0Acc ? (col0Acc.type === 'VEC4' ? 4 : 3) : 0;
+      const idx = p.indices != null ? _stageReadAccessor(gltf, bin, p.indices) : null;
+      const triCount = idx ? Math.floor(idx.length / 3) : Math.floor(pos.length / 9);
+
+      const xf = (x, y, z) => [
+        m[0] * x + m[4] * y + m[8] * z + m[12],
+        m[1] * x + m[5] * y + m[9] * z + m[13],
+        m[2] * x + m[6] * y + m[10] * z + m[14],
+      ];
+      const xfN = (nx, ny, nz) => {
+        const wx = m[0] * nx + m[4] * ny + m[8] * nz;
+        const wy = m[1] * nx + m[5] * ny + m[9] * nz;
+        const wz = m[2] * nx + m[6] * ny + m[10] * nz;
+        // Map glTF Y-up normal to minimap-aligned game Z-up (North -Z at top, South +Z at bottom)
+        const gx = wx / scaleXY;
+        const gy = wz / scaleXY;
+        const gz = wy / scaleZ;
+        const l = Math.hypot(gx, gy, gz) || 1;
+        return [gx / l, gy / l, gz / l];
+      };
+
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx[t * 3 + 0] : t * 3 + 0;
+        const i1 = idx ? idx[t * 3 + 1] : t * 3 + 1;
+        const i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
+        const a = xf(pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2]);
+        const b = xf(pos[i1 * 3], pos[i1 * 3 + 1], pos[i1 * 3 + 2]);
+        const c = xf(pos[i2 * 3], pos[i2 * 3 + 1], pos[i2 * 3 + 2]);
+        const cx = (a[0] + b[0] + c[0]) / 3;
+        const cz = (a[2] + b[2] + c[2]) / 3;
+        const minY = Math.min(a[1], b[1], c[1]);
+        const maxY = Math.max(a[1], b[1], c[1]);
+        if (Math.abs(cx) > clipXY || Math.abs(cz) > clipXY || minY < clipMinY || maxY > clipMaxY) continue;
+
+        let fn = null;
+        if (!nrm) {
+          const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+          const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+          const wx = uy * vz - uz * vy, wy = uz * vx - ux * vz, wz = ux * vy - uy * vx;
+          const gx = wx / scaleXY, gy = wz / scaleXY, gz = wy / scaleZ;
+          const l = Math.hypot(gx, gy, gz) || 1;
+          fn = [gx / l, gy / l, gz / l];
+        }
+        const pts = [a, b, c];
+        const ids = [i0, i1, i2];
+        for (let k = 0; k < 3; k++) {
+          const pt = pts[k];
+          const vi = ids[k];
+          const nn = nrm ? xfN(nrm[vi * 3], nrm[vi * 3 + 1], nrm[vi * 3 + 2]) : fn;
+          const gx = MAP_CX + pt[0] * scaleXY;
+          const gy = MAP_CY + pt[2] * scaleXY;
+          const gz = (pt[1] - floorY) * scaleZ;
+          const u = uv ? uv[vi * 2] : 0;
+          const v = uv ? uv[vi * 2 + 1] : 0;
+          let vr = 1, vg = 1, vb = 1;
+          if (col0) {
+            const ci = vi * col0Stride;
+            vr = 0.22 + 0.78 * linToSrgb(Math.max(0, Math.min(1, col0[ci])));
+            vg = 0.22 + 0.78 * linToSrgb(Math.max(0, Math.min(1, col0[ci + 1])));
+            vb = 0.22 + 0.78 * linToSrgb(Math.max(0, Math.min(1, col0[ci + 2])));
+          }
+          const isFloor = isPatchNode || (stageId === 'onogoro' && Math.abs(nn[2]) > 0.85);
+          // aPartId = 0 disables unit ink heuristic on stage geometry; aWeights = (vertexColor.rgb, isFloor)
+          arr.push(gx, gy, gz, nn[0], nn[1], nn[2], u, v, 0, 0, 0, 0, 0, vr, vg, vb, isFloor ? 1 : 0);
+        }
+      }
+    }
+  }
+
+  const toParts = (map) => {
+    const out = [];
+    for (const batch of map.values()) {
+      if (batch.arr.length === 0) continue;
+      out.push({
+        vao: buildTexVao(gl, new Float32Array(batch.arr)),
+        count: batch.arr.length / 17,
+        tex: batch.tex,
+        emTex: blackTex,
+        baseColor: batch.baseColor,
+        forceEmissive: 0,
+      });
+    }
+    return out;
+  };
+  const opaqueParts = toParts(opaqueBatches);
+  const blendParts = toParts(blendBatches);
+  const waterParts = toParts(waterBatches);
+  const styleId = stageId === 'colony_city' ? 1 : stageId === 'african_desert' ? 2 : stageId === 'onogoro' ? 3 : 0;
+
+  return {
+    mesh: { isTexMesh: true, isSkinned: false, isStage: true, stageStyle: styleId, detailLevel: 0, parts: opaqueParts },
+    blendMesh: blendParts.length ? { isTexMesh: true, isSkinned: false, isStageBlend: true, stageStyle: styleId, detailLevel: 0, parts: blendParts } : null,
+    waterMesh: waterParts.length ? { isTexMesh: true, isSkinned: false, isStageWater: true, stageStyle: styleId, detailLevel: 0, parts: waterParts } : null,
+    staticColliders: [{ colliders: meta.colliders || [] }],
+    playableBounds: meta.playableBounds || { minX: 180, maxX: 1356, minY: 180, maxY: 1356 },
+    spawnPos: meta.spawnPos || { x: MAP_CX, y: MAP_CY },
+    waterZones: meta.waterZones || [],
+    waterFloorZ: meta.waterFloorZ ?? 0,
+    terrainGrid: meta.terrainGrid || null,
+    meta,
+  };
 }
 

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80">
+  <defs>
+    <filter id="glow" x="-15%" y="-25%" width="130%" height="150%">
+      <feGaussianBlur stdDeviation="2.0" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2b3d4c"/>
+      <stop offset="50%" stop-color="#1a2630"/>
+      <stop offset="100%" stop-color="#111a22"/>
+    </linearGradient>
+    <linearGradient id="railCore" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0%" stop-color="#e8f7ff" stop-opacity="0.95"/>
+      <stop offset="65%" stop-color="#9adfff" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <g filter="url(#glow)" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Hyper-velocity kinetic dart & muzzle sparks (left) -->
+    <polygon points="4,40 24,36.5 22,40 24,43.5" fill="#f0fbff" stroke="#d8eeff" stroke-width="1.0"/>
+    <line x1="18" y1="40" x2="48" y2="40" stroke="#c8eeff" stroke-width="1.8" opacity="0.85"/>
+    <line x1="30" y1="30" x2="18" y2="24" stroke="#d8eeff" stroke-width="1.3" opacity="0.75"/>
+    <line x1="30" y1="50" x2="18" y2="56" stroke="#d8eeff" stroke-width="1.3" opacity="0.75"/>
+    <line x1="38" y1="26" x2="31" y2="19" stroke="#bce3f8" stroke-width="1.0" opacity="0.55"/>
+    <line x1="38" y1="54" x2="31" y2="61" stroke="#bce3f8" stroke-width="1.0" opacity="0.55"/>
+
+    <!-- Glowing accelerator channel between twin rails -->
+    <rect x="34" y="36.5" width="128" height="7" rx="1" fill="url(#railCore)" opacity="0.48"/>
+    <line x1="32" y1="40" x2="162" y2="40" stroke="#f2fcff" stroke-width="1.6" opacity="0.9"/>
+
+    <!-- Upper parallel electromagnetic rail -->
+    <polygon points="34,26 154,26 158,30 158,35.5 34,35.5 29,33 29,28" fill="url(#body)" stroke="#d8eeff" stroke-width="2.1"/>
+    <line x1="36" y1="30.5" x2="152" y2="30.5" stroke="#8ab4cb" stroke-width="1.0" opacity="0.75"/>
+
+    <!-- Lower parallel electromagnetic rail -->
+    <polygon points="34,44.5 158,44.5 158,50 154,54 34,54 29,52 29,47" fill="url(#body)" stroke="#d8eeff" stroke-width="2.1"/>
+    <line x1="36" y1="49.5" x2="152" y2="49.5" stroke="#8ab4cb" stroke-width="1.0" opacity="0.75"/>
+
+    <!-- Vertical magnetic induction coil ribs -->
+    <rect x="52" y="21.5" width="7" height="37" rx="1.5" fill="url(#body)" stroke="#d8eeff" stroke-width="1.6"/>
+    <rect x="74" y="21.5" width="7" height="37" rx="1.5" fill="url(#body)" stroke="#d8eeff" stroke-width="1.6"/>
+    <rect x="96" y="21.5" width="7" height="37" rx="1.5" fill="url(#body)" stroke="#d8eeff" stroke-width="1.6"/>
+    <rect x="118" y="21.5" width="7" height="37" rx="1.5" fill="url(#body)" stroke="#d8eeff" stroke-width="1.6"/>
+    <rect x="140" y="20.5" width="8" height="39" rx="1.5" fill="url(#body)" stroke="#d8eeff" stroke-width="1.6"/>
+    <!-- Coil rib center vents -->
+    <line x1="55.5" y1="25" x2="55.5" y2="33" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="55.5" y1="47" x2="55.5" y2="55" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="77.5" y1="25" x2="77.5" y2="33" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="77.5" y1="47" x2="77.5" y2="55" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="99.5" y1="25" x2="99.5" y2="33" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="99.5" y1="47" x2="99.5" y2="55" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="121.5" y1="25" x2="121.5" y2="33" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="121.5" y1="47" x2="121.5" y2="55" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="144" y1="24" x2="144" y2="33" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+    <line x1="144" y1="47" x2="144" y2="56" stroke="#d8eeff" stroke-width="1.0" opacity="0.65"/>
+
+    <!-- Breech & energy capacitor block (right) -->
+    <polygon points="154,22 204,22 214,26 232,26 234,30 234,50 228,56 206,56 198,62 174,62 166,56 154,56" fill="url(#body)" stroke="#e4f4ff" stroke-width="2.2"/>
+    <polygon points="164,29 200,29 206,33 206,47 200,51 164,51" fill="#131e27" stroke="#c8e6f7" stroke-width="1.3"/>
+    <!-- Capacitor bars -->
+    <rect x="171" y="34" width="6" height="12" rx="1" fill="#d8eeff" opacity="0.82"/>
+    <rect x="181" y="34" width="6" height="12" rx="1" fill="#d8eeff" opacity="0.82"/>
+    <rect x="191" y="34" width="6" height="12" rx="1" fill="#d8eeff" opacity="0.82"/>
+    <!-- Rear housing detailing -->
+    <line x1="214" y1="33" x2="229" y2="33" stroke="#b9dcf0" stroke-width="1.4"/>
+    <line x1="214" y1="40" x2="229" y2="40" stroke="#b9dcf0" stroke-width="1.4"/>
+    <line x1="214" y1="47" x2="229" y2="47" stroke="#b9dcf0" stroke-width="1.4"/>
+    <!-- Lower mount rail / grip accent -->
+    <polygon points="172,56 196,56 194,65 178,65" fill="url(#body)" stroke="#d8eeff" stroke-width="1.6"/>
+  </g>
+</svg>

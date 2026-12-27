@@ -166,6 +166,26 @@
       "clip": "atk03_jump",
       "loop": false,
       "speed": 1
+    },
+    "shoot4": {
+      "clip": "atk04_stay",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot4Run": {
+      "clip": "atk02_run_forward",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot4Dash": {
+      "clip": "atk02_dash_forward",
+      "loop": false,
+      "speed": 1.4
+    },
+    "shoot4Air": {
+      "clip": "atk02_jump",
+      "loop": false,
+      "speed": 1.4
     }
   },
   "weaponParts": {
@@ -215,7 +235,13 @@
       "missile09"
     ],
     "slot3FireTime": 0.2667,
-    "saber": "beamsword01"
+    "saber": "beamsword01",
+    "slot4": "beamrifle01",
+    "slot4List": [
+      "beamrifle01",
+      "beamrifle02"
+    ],
+    "slot4FireTime": 0.24
   },
   "swordLights": {
     "nodes": [

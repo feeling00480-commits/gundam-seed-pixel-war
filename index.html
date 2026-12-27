@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/icon-180.png" />
   <link rel="manifest" href="./manifest.webmanifest?v=1.4.2" />
-  <title>機動戦士ガンダムSEED // 廢墟都市戰線</title>
+  <title>機動戦士ガンダムSEED // 赫利奧波利斯市街</title>
   <style>
     :root {
       --ui-scale: 1;
@@ -378,16 +378,48 @@
       display: none;
     }
 
-    /* Step 1: Faction Emblem Select (Monochrome Pixel Military Style) */
-    #faction-overlay .modal-box {
-      width: min(920px, 94vw);
-      padding: 16px 38px 26px;
+    /* Unified Widescreen Landscape Selection Modals (Map / Faction / Unit) */
+    .modal-box.wide-menu {
+      width: min(1440px, 92vw);
+      max-height: 88vh;
+      padding: 18px 28px 24px;
+      transform: none;
+      box-sizing: border-box;
     }
-    .emblem-grid {
+    .modal-box.wide-menu .modal-header-bar {
+      font-size: 22px;
+      min-height: 36px;
+      line-height: 28px;
+      padding: 4px 164px;
+      margin: 0 0 16px;
+      letter-spacing: 0.16em;
+    }
+    .modal-box.wide-menu .px-back-btn {
+      position: absolute;
+      top: 18px;
+      right: 22px;
+      padding: 7px 16px;
+      font-size: 13px;
+      line-height: 18px;
+      min-width: 132px;
+      text-align: center;
+      margin: 0 !important;
+    }
+
+    /* Step 1: Faction Emblem Select (Widescreen 3-Column) */
+    #faction-overlay .emblem-grid {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 26px;
-      margin: 10px 0 6px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 22px;
+      margin: 6px 0 4px;
+    }
+    #faction-overlay .emblem-img {
+      width: 100%;
+      max-width: 340px;
+      height: 196px;
+    }
+    @media (max-width: 900px) {
+      #faction-overlay .emblem-grid { grid-template-columns: 1fr; }
     }
     .emblem-card {
       background: #11161e;
@@ -447,12 +479,87 @@
       color: #aeb8c4;
     }
 
-    /* Step 2: Unit Select Cards (Monochrome Pixel Military Style) */
+    /* Step 2: Unit Select Cards (Widescreen 4-Per-Row Grid with Enlarged Crisp Portraits) */
     #unit-overlay .modal-box {
-      width: min(980px, calc(94vw / var(--pc-scale)));
-      padding: 16px 36px 24px;
-      max-height: calc(92vh / var(--pc-scale));
-      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #unit-tier-filter {
+      flex: 0 0 auto;
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      margin: 0 0 14px;
+      flex-wrap: wrap;
+    }
+    #unit-grid-dynamic {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin: 0;
+      padding: 4px 6px 8px 4px;
+      align-content: start;
+    }
+    .unit-select-card {
+      padding: 12px 13px;
+      gap: 12px;
+      align-items: center;
+      min-width: 0;
+    }
+    .unit-select-portrait {
+      width: 96px;
+      height: 96px;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      border: 3px solid #8a98a8;
+      box-shadow: 0 0 0 2px #06090d, 4px 4px 0 rgba(0, 0, 0, 0.72);
+      background: #0a0d12;
+      flex-shrink: 0;
+    }
+    @media (min-width: 1440px) {
+      .unit-select-portrait { width: 104px; height: 104px; }
+    }
+    .unit-select-info {
+      min-width: 0;
+      flex: 1;
+      text-align: left;
+    }
+    .unit-select-badge {
+      margin-bottom: 4px;
+      font-size: 10.5px;
+      padding: 2px 7px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+    .unit-select-name {
+      font-size: 15px;
+      margin-bottom: 5px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .unit-select-wep {
+      font-size: 11.5px;
+      line-height: 1.48;
+      color: #c2cbd6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    @media (max-width: 1240px) {
+      #unit-grid-dynamic { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 860px) {
+      #unit-grid-dynamic { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 540px) {
+      #unit-grid-dynamic { grid-template-columns: 1fr; }
     }
     #unit-group-efsf .faction-card, #unit-group-zeon .faction-card { padding:11px 13px; gap:12px; }
     #unit-group-efsf .faction-portrait, #unit-group-zeon .faction-portrait { width:84px; height:84px; }
@@ -1129,27 +1236,56 @@
     .hangar-thumb-btn.ship { border-color: #56c8e8; }
     .map-grid {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 18px;
-      margin: 8px 0 6px;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px;
+      margin: 6px 0 4px;
     }
     .map-card {
       background: linear-gradient(180deg, #131c28 0%, #0a0f17 100%);
       border: 3px solid #6b7f96;
       box-shadow: inset 0 0 0 2px #1c2838, 4px 4px 0 rgba(0, 0, 0, 0.72);
-      padding: 28px 18px;
+      padding: 10px 10px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
       cursor: pointer;
       text-align: center;
-      transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
-      position: relative;
+      transition: transform 0.1s steps(2), border-color 0.1s steps(2), box-shadow 0.1s steps(2);
+    }
+    .map-preview-wrap {
+      width: 100%;
+      aspect-ratio: 16 / 10;
       overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      background: #06090d;
+      border: 2px solid #06090d;
+      box-shadow: 0 0 0 1px #526274;
+    }
+    .map-preview-img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    .map-card:hover .map-preview-wrap {
+      box-shadow: 0 0 0 1px #ffd456;
+    }
+    .map-tag {
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #9cb0c8;
+      margin-top: -4px;
     }
     .map-card.space {
       background: radial-gradient(circle at 82% 24%, rgba(122, 74, 148, 0.34), rgba(10, 14, 28, 0.96) 68%), #090d1a;
       border-color: #5b9cf0;
+    }
+    .map-card.stage3d {
+      background: radial-gradient(circle at 82% 24%, rgba(62, 168, 138, 0.28), rgba(10, 18, 26, 0.96) 68%), #0b131c;
+      border-color: #48c9a8;
     }
     .map-card:hover {
       border-color: #ffd456;
@@ -1173,10 +1309,10 @@
       color: #ffd46a;
     }
     .map-name {
-      font-size: 22px;
+      font-size: 18px;
       font-weight: 900;
       color: #ffffff;
-      letter-spacing: 0.12em;
+      letter-spacing: 0.10em;
       margin: 0;
       text-shadow: 2px 2px 0 #05080c;
     }
@@ -1969,10 +2105,12 @@
       transform: rotateY(-13deg) translate3d(0, 0, 0);
     }
     #boss-comms.faction-zeon .comms-portrait-wrap {
-      border-color: #ff9c92;
-      box-shadow: 0 0 18px rgba(232, 69, 60, 0.45), inset 0 0 18px rgba(0, 0, 0, 0.78);
+      background: radial-gradient(circle at 50% 35%, #34173c 0%, #160a1c 72%, #08040c 100%);
+      border-color: #d68cff;
+      box-shadow: 0 0 18px rgba(188, 92, 255, 0.45), inset 0 0 18px rgba(0, 0, 0, 0.78);
     }
     #boss-comms.faction-efsf .comms-portrait-wrap {
+      background: radial-gradient(circle at 50% 35%, #16304d 0%, #09121e 72%, #05090f 100%);
       border-color: #8cc8ff;
       box-shadow: 0 0 18px rgba(62, 158, 255, 0.45), inset 0 0 18px rgba(0, 0, 0, 0.78);
     }
@@ -2167,6 +2305,7 @@
       font-weight: 800;
       line-height: 1.52;
       color: #ffffff;
+      text-align: left;
       text-shadow:
         -1.5px 0 0 #04070b,
          1.5px 0 0 #04070b,
@@ -2174,6 +2313,22 @@
          0  1.5px 0 #04070b,
          2px 2px 3px rgba(0, 0, 0, 0.95);
       word-break: break-word;
+      min-height: calc(26px * var(--ui-scale));
+    }
+    #boss-comms-text.typing::after {
+      content: '▌';
+      display: inline-block;
+      margin-left: 2px;
+      color: #9cd0ff;
+      animation: commsCursorBlink 0.48s steps(2) infinite;
+    }
+    #boss-comms.faction-zeon #boss-comms-text.typing::after {
+      color: #ff9cc8;
+    }
+    @keyframes commsCursorBlink {
+      0% { opacity: 1; }
+      50% { opacity: 0; }
+      100% { opacity: 1; }
     }
 
     /* Mobile Landscape Touch-Mode Layout: Portrait under Pause button, Subtitle at Bottom-Center between thumbs! */
@@ -2769,8 +2924,8 @@
           <div class="ctrl-row"><span data-i18n="ctrl.hover">推進制空（按住消耗推進條）</span><span class="ctrl-key" data-i18n="ctrl.hover_key">按住 SPACE</span></div>
           <div class="ctrl-row"><span data-i18n="ctrl.primary">主射擊武裝 / 手動換彈</span><span><span class="ctrl-key">LMB</span> &nbsp; <span class="ctrl-key">R</span></span></div>
           <div class="ctrl-row"><span data-i18n="ctrl.melee">近戰三連斬（第一刀朝滑鼠短距衝刺）</span><span><span class="ctrl-key">RMB</span></span></div>
-          <div class="ctrl-row"><span data-i18n="ctrl.special">3 號武裝（空投重裝 / 內建重武裝 / 電熱鞭）</span><span><span class="ctrl-key">E</span></span></div>
-          <div class="ctrl-row"><span data-i18n="ctrl.sub">副武裝（火神炮 / 飛彈 / 擴散光束砲 / 鐵拳）</span><span class="ctrl-key" data-i18n="ctrl.sub_key">Q</span></div>
+          <div class="ctrl-row"><span data-i18n="ctrl.special">3 號武裝（空投重裝 / 內建重武裝 / 電熱鞭）</span><span><span class="ctrl-key">MMB / E</span></span></div>
+          <div class="ctrl-row"><span data-i18n="ctrl.sub">4 號武裝（鯨式砲 / Fatum-00 / 120cm砲 / 龍騎兵）</span><span class="ctrl-key" data-i18n="ctrl.sub_key">Q</span></div>
           <div class="ctrl-row" style="flex-direction:column;align-items:flex-start;gap:4px;"><span data-i18n="ctrl.gamepad">手把／掌機搖桿（預設自動支援）</span><span class="ctrl-key" style="font-size:11px;line-height:1.4;" data-i18n="ctrl.gamepad_key">LS移 RS瞄 X射 Y斬 R2重裝 L2副武 L1自動 R1換彈 A跳 B衝刺 R3縮放</span></div>
           <div class="ctrl-row" style="font-size:12px;color:#aeb8c4;"><span id="hud-keys-1" data-i18n="ctrl.loadout">目前機體武裝配置</span></div>
         </div>
@@ -2785,6 +2940,7 @@
           <div class="setting-row"><span data-i18n="set.aim">瞄準模式</span><button id="btn-aim-mode" class="px-btn">手動（滑鼠）</button></div>
           <div class="setting-row"><span data-i18n="set.gamepad">按鍵設定（鍵鼠／鍵盤／搖桿）</span><button id="btn-open-gp-config" class="px-btn" data-i18n="set.gamepad_btn">自訂按鍵...</button></div>
           <div class="setting-row"><span data-i18n="set.zoom">戰場鏡頭縮放</span><button id="btn-zoom" class="px-btn">[C] 縮放 1.0×</button></div>
+          <div class="setting-row"><span data-i18n="set.quality">畫面品質</span><button id="btn-quality" class="px-btn">標準 (2.0)</button></div>
           <div class="setting-row"><span data-i18n="set.light">戰場天候光影</span><button id="btn-light" class="px-btn">[G] 暖金夕陽</button></div>
           <div class="setting-row"><span data-i18n="set.fullscreen">全螢幕顯示</span><button id="btn-fullscreen" class="px-btn">OFF</button></div>
           <div class="setting-row"><span data-i18n="set.mute">戰鬥音效開關</span><button id="btn-mute" class="px-btn">[M] 音效 ON</button></div>
@@ -2813,7 +2969,7 @@
   <!-- 1. TITLE / MAIN MENU OVERLAY (Official 08th MS Team Logo + Matching White Stencil Vertical Menu) -->
   <div id="title-overlay" class="modal-backdrop open">
     <div class="title-clean-wrap">
-      <img class="title-logo-img" src="./assets/portraits/title_logo_seed.png" alt="機動戦士ガンダムSEED MOBILE SUIT GUNDAM SEED" />
+      <img class="title-logo-img" src="./assets/portraits/title_logo_seed.webp?v=2.0" alt="機動戦士ガンダムSEED MOBILE SUIT GUNDAM SEED" />
       <div class="title-vertical-menu">
         <button id="btn-start-play" class="title-menu-item" data-i18n="menu.start">開始遊戲</button>
         <button id="btn-open-settings" class="title-menu-item" data-i18n="menu.settings">環境設定</button>
@@ -2824,16 +2980,30 @@
     <div id="title-version-stamp">V1.9.1 · 2026-12-23</div>
   </div>
 
-  <!-- 2.0 MAP / THEATER SELECT OVERLAY (Clean Map Names Only) -->
+  <!-- 2.0 MAP / THEATER SELECT OVERLAY (Widescreen 4-5 Per Row with Pixel-Art Previews) -->
   <div id="map-overlay" class="modal-backdrop">
-    <div class="modal-box">
+    <div class="modal-box wide-menu">
       <div class="modal-header-bar" data-i18n="map.header">選擇地圖</div>
       <div class="map-grid">
         <div class="map-card" id="choose-map-ruins">
-          <div class="map-name" data-i18n="map.ruins.name">廢墟都市戰線</div>
+          <div class="map-preview-wrap"><img class="map-preview-img" src="./assets/ui/maps/map_ruins.webp?v=1.0" alt="赫利奧波利斯市街" /></div>
+          <div class="map-name" data-i18n="map.ruins.name">赫利奧波利斯市街</div>
+          <div class="map-tag">市街戰 · 建築掩體</div>
         </div>
         <div class="map-card space" id="choose-map-abaoaqu">
-          <div class="map-name" data-i18n="map.abaoaqu.name">阿・巴瓦・庫</div>
+          <div class="map-preview-wrap"><img class="map-preview-img" src="./assets/ui/maps/map_abaoaqu.webp?v=1.0" alt="雅金・杜威宙域" /></div>
+          <div class="map-name" data-i18n="map.abaoaqu.name">雅金・杜威宙域</div>
+          <div class="map-tag">宇宙宙域 · 零重力</div>
+        </div>
+        <div class="map-card" id="choose-map-african_desert">
+          <div class="map-preview-wrap"><img class="map-preview-img" src="./assets/ui/maps/map_african_desert.webp?v=1.0" alt="非洲沙漠" /></div>
+          <div class="map-name" data-i18n="map.african_desert.name">非洲沙漠</div>
+          <div class="map-tag">沙漠地帶 · 殘骸掩體</div>
+        </div>
+        <div class="map-card" id="choose-map-onogoro">
+          <div class="map-preview-wrap"><img class="map-preview-img" src="./assets/ui/maps/map_onogoro.webp?v=1.0" alt="於能碁呂島" /></div>
+          <div class="map-name" data-i18n="map.onogoro.name">於能碁呂島</div>
+          <div class="map-tag">淺海島嶼 · 水中減速</div>
         </div>
       </div>
       <button id="btn-map-back" class="px-back-btn" data-i18n="map.back">← 返回首頁</button>
@@ -2842,21 +3012,21 @@
 
   <!-- 2A. FACTION SELECT OVERLAY (3 Factions: Earth Alliance / ZAFT / Three Ships Alliance (Orb)) -->
   <div id="faction-overlay" class="modal-backdrop">
-    <div class="modal-box" style="width:min(1080px,95vw);">
+    <div class="modal-box wide-menu">
       <div class="modal-header-bar" data-i18n="faction.header">選擇陣營</div>
-      <div class="emblem-grid" style="grid-template-columns:repeat(3,1fr);gap:18px;">
+      <div class="emblem-grid">
         <div class="emblem-card" id="choose-faction-ea">
-          <img id="emblem-ea-img" class="emblem-img" style="width:100%;max-width:260px;height:162px;" alt="Earth Alliance Emblem" />
+          <img id="emblem-ea-img" class="emblem-img" alt="Earth Alliance Emblem" />
           <div class="emblem-title" data-i18n="faction.ea">地球聯合軍</div>
           <div class="emblem-sub">聯合 · 攻擊／瘟神／侵略／禁斷／漆黑攻擊（13機）</div>
         </div>
         <div class="emblem-card" id="choose-faction-zaft">
-          <img id="emblem-zaft-img" class="emblem-img" style="width:100%;max-width:260px;height:162px;" alt="ZAFT Emblem" />
+          <img id="emblem-zaft-img" class="emblem-img" alt="ZAFT Emblem" />
           <div class="emblem-title" data-i18n="faction.zaft">札夫特</div>
-          <div class="emblem-sub">ZAFT · 神意／神盾／決鬥／暴風／電擊／觀星者（23機）</div>
+          <div class="emblem-sub">ZAFT · 神意／神盾／決鬥／暴風／電擊／觀星者（22機）</div>
         </div>
         <div class="emblem-card" id="choose-faction-orb">
-          <img id="emblem-orb-img" class="emblem-img" style="width:100%;max-width:260px;height:162px;" alt="Three Ships Alliance Emblem" />
+          <img id="emblem-orb-img" class="emblem-img" alt="Three Ships Alliance Emblem" />
           <div class="emblem-title" data-i18n="faction.orb">三艦同盟（歐普）</div>
           <div class="emblem-sub">歐普 · 自由／正義／流星裝備／穆翔翼／M1異端（6機）</div>
         </div>
@@ -2867,16 +3037,16 @@
 
   <!-- 2B. UNIT SELECT OVERLAY (Dynamic SEED + STARGAZER Roster with Grade Filter) -->
   <div id="unit-overlay" class="modal-backdrop">
-    <div class="modal-box" style="width:min(1120px,calc(95vw / var(--pc-scale)));">
+    <div class="modal-box wide-menu">
       <div class="modal-header-bar" id="unit-select-title" data-i18n="unit.header">選擇出擊機體</div>
-      <div id="unit-tier-filter" style="display:flex;gap:8px;justify-content:center;margin:0 0 12px;flex-wrap:wrap;">
+      <div id="unit-tier-filter">
         <button type="button" class="px-btn active" data-tier="ALL">全部</button>
         <button type="button" class="px-btn" data-tier="S">S 級</button>
         <button type="button" class="px-btn" data-tier="A">A 級</button>
         <button type="button" class="px-btn" data-tier="B">B 級</button>
         <button type="button" class="px-btn" data-tier="C">C 級</button>
       </div>
-      <div class="faction-grid" id="unit-grid-dynamic" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin:0 0 12px;"></div>
+      <div class="faction-grid" id="unit-grid-dynamic"></div>
       <button id="btn-unit-back" class="px-back-btn" data-i18n="unit.back">← 返回選擇陣營</button>
     </div>
   </div>
@@ -2999,6 +3169,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/game.js?v=1.9.1"></script>
+  <script type="module" src="./src/game.js?v=1.9.8"></script>
 </body>
 </html>

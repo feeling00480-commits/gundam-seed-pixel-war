@@ -24,13 +24,13 @@ export const GP_BTN_LABELS = {
   12: 'D-UP', 13: 'D-DN', 14: 'D-LT', 15: 'D-RT',
 };
 
-export const KM_STORAGE_KEY = 'gundam_pixel_km_map_v1';
+export const KM_STORAGE_KEY = 'gundam_pixel_km_map_v2';
 export const KM_ACTION_ORDER = ['fire1', 'melee', 'sub', 'heavy', 'jump', 'dash', 'reload', 'zoom'];
 export const KM_DEFAULT_MAP = {
   fire1:  'Mouse0',
   melee:  'Mouse2',
   sub:    'KeyQ',
-  heavy:  'KeyE',
+  heavy:  'Mouse1',
   jump:   'Space',
   dash:   'ShiftLeft',
   reload: 'KeyR',
@@ -50,12 +50,13 @@ export const KB_DEFAULT_MAP = {
   zoom:     'KeyC',
 };
 
-export function saveSettings({ muted, lightPresetIdx, userZoomOverride }) {
+export function saveSettings({ muted, lightPresetIdx, userZoomOverride, quality }) {
   try {
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({
       muted: !!muted,
       lightPresetIdx,
       userZoomOverride,
+      quality: quality === 'hd' ? 'hd' : 'standard',
     }));
   } catch {}
 }

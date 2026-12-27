@@ -150,22 +150,42 @@
     "shoot3": {
       "clip": "atk03_stay",
       "loop": false,
-      "speed": 1
+      "speed": 1.35
     },
     "shoot3Run": {
       "clip": "atk03_stay",
       "loop": false,
-      "speed": 1
+      "speed": 1.35
     },
     "shoot3Dash": {
       "clip": "atk03_stay",
       "loop": false,
-      "speed": 1
+      "speed": 1.35
     },
     "shoot3Air": {
       "clip": "atk03_stay",
       "loop": false,
-      "speed": 1
+      "speed": 1.35
+    },
+    "shoot4": {
+      "clip": "atk0_stay01",
+      "loop": false,
+      "speed": 1.25
+    },
+    "shoot4Run": {
+      "clip": "atk0_stay01",
+      "loop": false,
+      "speed": 1.25
+    },
+    "shoot4Dash": {
+      "clip": "atk0_stay01",
+      "loop": false,
+      "speed": 1.25
+    },
+    "shoot4Air": {
+      "clip": "atk0_stay01",
+      "loop": false,
+      "speed": 1.25
     }
   },
   "weaponParts": {
@@ -184,13 +204,20 @@
       "FUNNEL5"
     ],
     "slot3Hide": [
+      "RND_BIT_LC",
+      "RND_BIT_LL",
+      "RND_BIT_LR",
+      "RND_BIT_SL",
+      "RND_BIT_SR"
+    ],
+    "alwaysHide": [],
+    "slot4Hide": [
       "FUNNEL1",
       "FUNNEL2",
       "FUNNEL3",
       "FUNNEL4",
       "FUNNEL5"
     ],
-    "alwaysHide": [],
     "funnelHide": [
       "FUNNEL1",
       "FUNNEL2",
@@ -210,11 +237,15 @@
       "beamrifle"
     ],
     "slot1FireTime": 0.3333,
-    "slot3": "beamrifle",
+    "slot3": "FUNNEL1",
     "slot3List": [
-      "beamrifle"
+      "FUNNEL1",
+      "FUNNEL2",
+      "FUNNEL3",
+      "FUNNEL4",
+      "FUNNEL5"
     ],
-    "slot3FireTime": 0.22,
+    "slot3FireTime": 0.28,
     "saber": "beamsword"
   },
   "swordLights": {
@@ -246,6 +277,6 @@
       0.5
     ]
   },
-  "clipsCopied": 25,
+  "clipsCopied": 26,
   "totalTris": 4614
 }

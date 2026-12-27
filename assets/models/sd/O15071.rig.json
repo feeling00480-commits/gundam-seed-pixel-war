@@ -166,6 +166,26 @@
       "clip": "atk04_jump",
       "loop": false,
       "speed": 1
+    },
+    "shoot4": {
+      "clip": "atk0_stay04",
+      "loop": false,
+      "speed": 1.25
+    },
+    "shoot4Run": {
+      "clip": "atk0_stay04",
+      "loop": false,
+      "speed": 1.25
+    },
+    "shoot4Dash": {
+      "clip": "atk0_stay04",
+      "loop": false,
+      "speed": 1.25
+    },
+    "shoot4Air": {
+      "clip": "atk0_stay04",
+      "loop": false,
+      "speed": 1.25
     }
   },
   "weaponParts": {
@@ -191,6 +211,9 @@
       "M01",
       "M_L",
       "M_R"
+    ],
+    "fatumHide": [
+      "RND_MOVE_CORE"
     ]
   },
   "muzzleNodes": {
@@ -240,6 +263,6 @@
       0.5
     ]
   },
-  "clipsCopied": 28,
+  "clipsCopied": 29,
   "totalTris": 6693
 }

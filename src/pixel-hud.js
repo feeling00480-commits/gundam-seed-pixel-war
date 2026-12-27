@@ -179,6 +179,11 @@ export function drawPixelHud(ctx,kit,{width,bottom,center=width/2,coreWidth=widt
   }
   for(let i=0;i<4;i++){
     const slot=slots[i]??{}, n=i+1, key=layout.sprites['key-'+n];
+    if(slot.empty){
+      sprite('key-'+n,0.30);
+      drawKey(ctx,slot.key??String(n),key,'#5b6d7a');
+      continue;
+    }
     sprite('key-'+n);
     const highlight=slot.auto?'#ffcd77':slot.active?'#95e6ea':null;
     drawKey(ctx,slot.key??String(n),key,highlight??'#e3e9eb');
@@ -186,11 +191,16 @@ export function drawPixelHud(ctx,kit,{width,bottom,center=width/2,coreWidth=widt
       const area=layout.sprites['weapon-'+n];
       const scale=Math.min(area.w/slot.icon.width,area.h/slot.icon.height);
       const w=slot.icon.width*scale,h=slot.icon.height*scale;
+      ctx.imageSmoothingEnabled=true;
+      ctx.imageSmoothingQuality='high';
       ctx.globalAlpha=slot.disabled ? .35 : 1;
       ctx.drawImage(slot.icon,area.x+(area.w-w)/2,area.y+(area.h-h)/2,w,h);
       ctx.globalAlpha=1;
+      ctx.imageSmoothingEnabled=false;
     } else if (!slot.unavailable) sprite('weapon-'+n,slot.disabled ? .35 : 1);
-    digits(ctx,slot.value??'—',...valueAreas[i],2.7,slot.warn?'#ff826c':'#fff');
+    if(slot.value!=null && slot.value!=='') {
+      digits(ctx,slot.value,...valueAreas[i],2.7,slot.warn?'#ff826c':'#fff');
+    }
     if(slot.progress!=null && (!progressOnly || slot.progress<1)) {
       const [x,y,w]=reserve[i];
       ctx.fillStyle='#3b4956';

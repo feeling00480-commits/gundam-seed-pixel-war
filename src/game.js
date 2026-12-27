@@ -1,5 +1,5 @@
-import { drawPixelHud, loadPixelHud } from './pixel-hud.js?v=1.9';
-import { drawMotion, pose, combatPose, strikes } from './motion.js?v=1.9';
+import { drawPixelHud, loadPixelHud } from './pixel-hud.js?v=2.0';
+import { drawMotion, drawSdSubtree, pose, combatPose, strikes } from './motion.js?v=2.1';
 // UC 0079 // 廢墟都市戰線 — Dual-Faction FHD 1920x1080 2D Pixel Action Roguelite
 // - Title Menu -> [Play: ZEON MS-06J Zaku II vs EFSF RGM-79[G] Ground GM] & [Live 3D Pixel Mecha Hangar]
 // - Official Artwork Pixel-Filtered Portraits (Bayer dithered + quantized military palette)
@@ -8,10 +8,11 @@ import { drawMotion, pose, combatPose, strikes } from './motion.js?v=1.9';
 
 import {
   LOGICAL_W, LOGICAL_H, FBO_W, FBO_H, WORLD_W, WORLD_H, setViewportAspect,
+  SIN_E, COS_E, setCameraElevation,
   clamp, lerp, wrapAngle, lerpAngle, buildRot3, transformVec3,
   screenToWorld, worldToScreen,
 } from './math.js';
-import { PixelRenderer, MAX_PARTICLES } from './renderer.js?v=1.9';
+import { PixelRenderer, MAX_PARTICLES } from './renderer.js?v=2.4';
 import {
   buildSupplyCrateMesh, buildWreckedCarMesh, buildMilitaryTruckMesh,
   buildFuelClusterMesh, buildBarrierMesh, buildSandbagBunkerMesh,
@@ -21,9 +22,10 @@ import {
 } from './assets_units.js?v=1.8';
 import {
   generateRuinedCityMap, buildGrassFieldData, buildRuinedStructures,
-} from './assets_city.js';
+  generateDesertMap, generateOnogoroMap, buildDesertStructures, buildOnogoroStructures,
+} from './assets_city.js?v=2.0';
 import { loadPixelPortraits, getPixelPortrait, getPortraitDataUrl } from './portraits.js?v=1.9';
-import { createModelLoader } from './model_loader.js?v=1.9.1';
+import { createModelLoader } from './model_loader.js?v=2.5';
 import {
   swapRemoveAt, createPool,
   createParticleSlot, resetParticle,
@@ -34,8 +36,8 @@ import {
   createDashGhostSlot, resetDashGhost,
   createFloatingTextSlot, resetFloatingText,
 } from './pool.js';
-import { SoundEngine } from './audio.js?v=1.6';
-import { t, getLang, setLang } from './i18n.js?v=1.9';
+import { SoundEngine } from './audio.js?v=1.8';
+import { t, getLang, setLang } from './i18n.js?v=2.3';
 const i18nT = t;
 import {
   normalize3, MAP_CX, MAP_CY,
@@ -43,11 +45,12 @@ import {
   BASE_RELOAD_DUR, MELEE_DASH_MAX_DIST, MELEE_HITSTUN_DUR,
   MELEE_PROTECT_HITS, MELEE_PROTECT_DUR, MELEE_CHAIN_WINDOW,
   WHIP_PARALYSIS_DUR, BASE_DASH_CD,
-  LIGHTING_PRESETS, SPACE_LIGHTING, MAP_CONFIGS, FACTIONS,
+  LIGHTING_PRESETS, SPACE_LIGHTING, DESERT_LIGHTING, COASTAL_LIGHTING, MAP_CONFIGS, FACTIONS,
   PLAYABLE_UNITS, HANGAR_CATALOG, HANGAR_WEAPONS, UPGRADE_POOL,
   UPGRADE_VISUALS, BOSS_META, RIG_TINTS, PILOT_COMMS_URLS,
-  HUD_WEAPON_KEYS, getWeaponArtKey, SD_FACTION_POOLS,
-} from './data/config.js';
+  HUD_WEAPON_KEYS, HUD_WEAPON_EXT, getWeaponArtKey, SD_FACTION_POOLS,
+  pickZaftMookForMap, getZaftBEscortsForMap,
+} from './data/config.js?v=2.2';
 import {
   GP_STORAGE_KEY, GP_DEFAULT_MAP, GP_ACTION_ORDER, GP_BTN_LABELS,
   KM_STORAGE_KEY, KM_ACTION_ORDER, KM_DEFAULT_MAP,
@@ -55,15 +58,16 @@ import {
   saveSettings, loadSettings, loadRecords, applyRunRecords,
   loadGamepadMap, saveGamepadMap as persistGamepadMap, getGamepadBtnLabel,
   loadStringBindMap, saveStringBindMap, bindKeyInMap, getInputCodeLabel,
-} from './storage.js';
+} from './storage.js?v=1.3';
 import {
-  buildRuinsStaticBuildings, extractBuildingFootprints,
+  buildRuinsStaticBuildings, buildDesertStaticBuildings, buildOnogoroStaticBuildings,
+  extractBuildingFootprints,
   getFloorHeightAt as queryFloorHeightAt,
   getCursorSurface as queryCursorSurface,
   resolveBuildingCollisions as resolveBuildings,
   hitBuilding as testHitBuilding,
-} from './world_layout.js';
-import { createMegaBossComms } from './comms.js';
+} from './world_layout.js?v=2.1';
+import { createMegaBossComms } from './comms.js?v=2.0';
 import {
   drawPixelBox, drawTrail, drawHeatRodWire, drawStatusOverlay,
   beamGlow, hudPoly, drawArmorPlate, drawHudHazardStripes,
@@ -81,11 +85,38 @@ window.__bootAlive = true;
   if (s) s.textContent = 'BUILDING PIXEL RENDERER...';
 })();
 
+const IDENTITY_ROT3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 function getActiveMap() {
   return MAP_CONFIGS[state.mapId] || MAP_CONFIGS.ruins;
 }
 function isSpaceMap() {
   return !!getActiveMap().spaceMode;
+}
+const theaterCache = {};
+let activeGroundTheaterId = 'ruins';
+function getActiveCityMap() {
+  if (state.mode === 'playing' && theaterCache[activeGroundTheaterId]?.map) {
+    return theaterCache[activeGroundTheaterId].map;
+  }
+  return theaterCache.ruins?.map || cityMap;
+}
+function getActiveStaticBuildings() {
+  if (state.mode === 'playing' && theaterCache[activeGroundTheaterId]?.staticBuildings) {
+    return theaterCache[activeGroundTheaterId].staticBuildings;
+  }
+  return staticBuildings;
+}
+function getActivePlayableBounds() {
+  return { minX: 180, maxX: WORLD_W - 180, minY: 180, maxY: WORLD_H - 180 };
+}
+function sampleStageTerrainZ(x, y) {
+  if (state.mode === 'playing' && getActiveMap().hasWaterSlow && getActiveCityMap().isWater(x, y)) {
+    return -13.5;
+  }
+  return 0;
+}
+function isInStageWater(x, y) {
+  return state.mode === 'playing' && !!getActiveMap().hasWaterSlow && getActiveCityMap().isWater(x, y);
 }
 
 function getActiveUnit() {
@@ -180,6 +211,7 @@ const webglLostOverlay = document.getElementById('webgl-lost-overlay');
 const webglLostTitleEl = document.getElementById('webgl-lost-title');
 const webglLostDescEl = document.getElementById('webgl-lost-desc');
 const btnWebglReload = document.getElementById('btn-webgl-reload');
+const btnQuality = document.getElementById('btn-quality');
 let _goUnlockTimer = null;
 
 const hangarPortraitImg = document.getElementById('hangar-portrait');
@@ -230,7 +262,8 @@ for (const url of [
 const HUD_WEAPON_IMGS = {};
 for (const wk of HUD_WEAPON_KEYS) {
   const img = new Image();
-  img.src = `./assets/ui/hud_weapons/${wk}.webp`;
+  const ext = HUD_WEAPON_EXT[wk] || 'webp';
+  img.src = `./assets/ui/hud_weapons/${wk}.${ext}`;
   HUD_WEAPON_IMGS[wk] = img;
 }
 let pixelHud = null;
@@ -241,17 +274,68 @@ const pixelHudReady = loadPixelHud().then(kit => { pixelHud = kit; }).catch(erro
 const renderer = new PixelRenderer(glCanvas);
 const sfx = new SoundEngine();
 
+const QUALITY_DENSITY = { standard: 2.0, hd: 2.5 };
+let currentViewportAspect = 16 / 9;
+let _lastFboAspect = 0;
+let _lastFboZoom = 0;
+let _lastFboDensity = 0;
+
+function getQualityPixelDensity() {
+  return QUALITY_DENSITY[_stateRef?.quality === 'hd' ? 'hd' : 'standard'];
+}
+
+function syncQualityUi() {
+  if (!btnQuality) return;
+  const isHd = _stateRef?.quality === 'hd';
+  btnQuality.textContent = t(isHd ? 'set.quality.hd' : 'set.quality.standard');
+  btnQuality.classList.toggle('active', isHd);
+}
+
+function syncPixelFbo(force = false) {
+  const z = Math.max(0.5, _stateRef ? _stateRef.targetZoom : 1.3);
+  const d = _stateRef ? getQualityPixelDensity() : QUALITY_DENSITY.standard;
+  const aspect = currentViewportAspect;
+  if (!force && aspect === _lastFboAspect && Math.abs(z - _lastFboZoom) < 1e-4 && Math.abs(d - _lastFboDensity) < 1e-4) {
+    return;
+  }
+  _lastFboAspect = aspect;
+  _lastFboZoom = z;
+  _lastFboDensity = d;
+  const maxH = isMobilePerfMode() ? 720 : 1080;
+  const targetH = clamp((LOGICAL_H / z) * d, 96, maxH);
+  const changed = setViewportAspect(aspect, targetH);
+  if (changed || glCanvas.width !== FBO_W || glCanvas.height !== FBO_H) {
+    glCanvas.width = FBO_W;
+    glCanvas.height = FBO_H;
+    if (typeof renderer !== 'undefined' && renderer) renderer.resizeFbo();
+  }
+}
+
+function toggleQuality() {
+  state.quality = state.quality === 'hd' ? 'standard' : 'hd';
+  state.pixelDensity = QUALITY_DENSITY[state.quality];
+  sfx.playHitClank();
+  syncPixelFbo(true);
+  syncQualityUi();
+  savePersistedSettings();
+}
+
 function savePersistedSettings() {
   saveSettings({
     muted: sfx.muted,
     lightPresetIdx: state.lightPresetIdx,
     userZoomOverride: state.userZoomOverride,
+    quality: state.quality,
   });
 }
 
 function loadPersistedSettings() {
   const saved = loadSettings();
-  if (!saved) return;
+  if (!saved) {
+    syncPixelFbo(true);
+    syncQualityUi();
+    return;
+  }
   if (typeof saved.muted === 'boolean') {
     sfx.muted = saved.muted;
     if (sfx.bgmEl) sfx.bgmEl.muted = saved.muted;
@@ -263,11 +347,17 @@ function loadPersistedSettings() {
   }
   if (saved.userZoomOverride === null) {
     state.userZoomOverride = null;
-  } else if (typeof saved.userZoomOverride === 'number' && saved.userZoomOverride >= 0.5 && saved.userZoomOverride <= 2.0) {
+  } else if (typeof saved.userZoomOverride === 'number' && getZoomPresets().some((z) => Math.abs(z - saved.userZoomOverride) < 0.05)) {
     state.userZoomOverride = saved.userZoomOverride;
     state.targetZoom = saved.userZoomOverride;
     state.zoom = saved.userZoomOverride;
+  } else {
+    state.userZoomOverride = null;
   }
+  state.quality = saved.quality === 'hd' ? 'hd' : 'standard';
+  state.pixelDensity = QUALITY_DENSITY[state.quality];
+  syncPixelFbo(true);
+  syncQualityUi();
 }
 
 function recordRunProgress(isFinal = false) {
@@ -294,6 +384,9 @@ if (btnWebglReload) {
   btnWebglReload.addEventListener('click', () => {
     window.location.reload();
   });
+}
+if (btnQuality) {
+  btnQuality.addEventListener('click', toggleQuality);
 }
 
 renderer.onContextLost = () => {
@@ -345,11 +438,11 @@ function getActiveGrassCount() {
 }
 
 function getZoomPresets() {
-  return (isTouchUiEnabled() || isMobilePerfMode()) ? [0.8, 1.0, 1.25] : [0.7, 0.85, 1.05];
+  return [1.0, 1.3, 1.5];
 }
 
 function getDefaultZoom() {
-  return getZoomPresets()[1]; // Default stays unchanged: 1.0x on PC, 1.2x on Mobile/Touch (0.8x available via Settings)
+  return getZoomPresets()[1]; // Default 1.3x (presets: 1.0x / 1.3x / 1.5x)
 }
 
 function getPreferredBattleZoom() {
@@ -362,7 +455,8 @@ function resizeViewports() {
   const rawAspect = vw / Math.max(1, vh);
   const clampedAspect = clamp(rawAspect, 1.15, 2.5);
   const mobilePerf = isMobilePerfMode();
-  setViewportAspect(clampedAspect, mobilePerf ? 360 : 450);
+  currentViewportAspect = clampedAspect;
+  syncPixelFbo(true);
 
   if (rawAspect > 2.5) {
     viewCssH = vh;
@@ -464,6 +558,11 @@ function fitAllOverlaysToViewport() {
     '.modal-backdrop.open > .modal-box, .modal-backdrop.open > .pause-box, #title-overlay.open > .title-clean-wrap, #gameover-overlay.open > .go-stage'
   );
   boxes.forEach((box) => {
+    // Wide selection menus manage internal scrolling cleanly at 1:1 scale so titles & back buttons stay identical!
+    if (box.classList.contains('wide-menu')) {
+      box.style.transform = 'none';
+      return;
+    }
     box.style.transform = 'none';
     box.style.transformOrigin = 'center center';
     const rect = box.getBoundingClientRect();
@@ -546,11 +645,14 @@ const spaceModels = {
 
 // 62 SD SEED + STARGAZER GLBs loaded on demand from assets/models/sd/
 const heroModels = {};
+// Static flat 3D C.E. GLB stage models loaded on demand from assets/maps/sd/
+const stageModels = {};
 
 const modelLoader = createModelLoader({
   renderer,
   heroModels,
   spaceModels,
+  stageModels,
 });
 
 const titleLogoReady = new Promise((resolve) => {
@@ -621,15 +723,70 @@ const cityMeshes = {
   watchTower: renderer.uploadVoxelMesh(cityBaked.watchTower),
 };
 
-// ======================== EVENLY DISTRIBUTED 1536×1536 RUINED URBAN DISTRICT ========================
+// ======================== EVENLY DISTRIBUTED 1536×1536 NATIVE PIXEL THEATERS ========================
 const staticBuildings = buildRuinsStaticBuildings(cityMeshes);
 
 const cityMap = generateRuinedCityMap();
-renderer.uploadCityTextures(cityMap.albedo, cityMap.masks, cityMap.width, cityMap.height);
+const ruinsTextures = renderer.createCityTextures(cityMap.albedo, cityMap.masks, cityMap.width, cityMap.height);
+renderer.setGroundTextures(ruinsTextures.albedoTex, ruinsTextures.masksTex);
 
 const buildingFootprints = extractBuildingFootprints(staticBuildings);
 const grassField = buildGrassFieldData(cityMap, buildingFootprints, IS_MOBILE_DEVICE ? 24000 : 64000);
-renderer.uploadGrassField(grassField.data, grassField.count);
+const ruinsGrass = renderer.createGrassVao(grassField.data, grassField.count);
+renderer.setGrassVao(ruinsGrass.vao, ruinsGrass.count);
+
+theaterCache.ruins = {
+  map: cityMap,
+  staticBuildings,
+  albedoTex: ruinsTextures.albedoTex,
+  masksTex: ruinsTextures.masksTex,
+  grassVao: ruinsGrass.vao,
+  grassCount: ruinsGrass.count,
+};
+
+function ensureGroundTheater(mapId) {
+  const tid = (mapId === 'african_desert' || mapId === 'onogoro') ? mapId : 'ruins';
+  if (theaterCache[tid]) return theaterCache[tid];
+  if (tid === 'african_desert') {
+    const baked = buildDesertStructures();
+    const meshes = {};
+    for (const [k, v] of Object.entries(baked)) meshes[k] = renderer.uploadVoxelMesh(v);
+    const buildings = buildDesertStaticBuildings(meshes);
+    const map = generateDesertMap();
+    const tex = renderer.createCityTextures(map.albedo, map.masks, map.width, map.height);
+    const fps = extractBuildingFootprints(buildings);
+    const gf = buildGrassFieldData(map, fps, IS_MOBILE_DEVICE ? 10000 : 22000);
+    const gv = renderer.createGrassVao(gf.data, gf.count);
+    theaterCache.african_desert = {
+      map, staticBuildings: buildings, albedoTex: tex.albedoTex, masksTex: tex.masksTex,
+      grassVao: gv.vao, grassCount: gv.count,
+    };
+  } else if (tid === 'onogoro') {
+    const baked = buildOnogoroStructures();
+    const meshes = {};
+    for (const [k, v] of Object.entries(baked)) meshes[k] = renderer.uploadVoxelMesh(v);
+    const buildings = buildOnogoroStaticBuildings(meshes);
+    const map = generateOnogoroMap();
+    const tex = renderer.createCityTextures(map.albedo, map.masks, map.width, map.height);
+    const fps = extractBuildingFootprints(buildings);
+    const gf = buildGrassFieldData(map, fps, IS_MOBILE_DEVICE ? 14000 : 32000);
+    const gv = renderer.createGrassVao(gf.data, gf.count);
+    theaterCache.onogoro = {
+      map, staticBuildings: buildings, albedoTex: tex.albedoTex, masksTex: tex.masksTex,
+      grassVao: gv.vao, grassCount: gv.count,
+    };
+  }
+  return theaterCache[tid] || theaterCache.ruins;
+}
+
+function activateGroundTheater(mapId) {
+  const tid = (mapId === 'african_desert' || mapId === 'onogoro') ? mapId : 'ruins';
+  const th = ensureGroundTheater(tid);
+  activeGroundTheaterId = tid;
+  renderer.setGroundTextures(th.albedoTex, th.masksTex);
+  renderer.setGrassVao(th.grassVao, th.grassCount);
+  return th;
+}
 
 // ======================== LOAD OFFICIAL PIXEL-FILTERED PORTRAITS ========================
 function applyPortraitsToDom() {
@@ -668,9 +825,11 @@ const state = {
   time: 0,
   hitstop: 0,
   shake: 0,
-  zoom: 1.0,
-  targetZoom: 1.0,
+  zoom: 1.3,
+  targetZoom: 1.3,
   userZoomOverride: null,
+  quality: 'standard',
+  pixelDensity: 2.0,
   lightPresetIdx: 0,
   lightFrom: null,
   lightBlend: 1.0,
@@ -699,6 +858,7 @@ const state = {
   hangarAttackTimer: 0,  // Single-attack weapon demonstration countdown
   hangarAttackDur: 0.7,
   hangarAttackStart: 0,
+  hangarAttackSeq: 0,
   hangarMeleeStep: 0,
   hangarRigMode: 0, // 0=OFF, 1=T-POSE, 2=T-POSE + Part-Color Rig Check!
 
@@ -759,6 +919,7 @@ const state = {
   waveBannerText: '',
   activeBoss: null,
   activeBosses: [],
+  freedomIntro: null,
 };
 _stateRef = state;
 if (isMobilePerfMode()) resizeViewports();
@@ -781,8 +942,10 @@ const mech = {
   ammo: 100, maxAmmo: 100, reloadTimer: 0, reloadMult: 1.0,
   fireCooldown: 0, missileCooldown: 0, missileMaxCd: BASE_MISSILE_CD, recoilR: 0,
   whipCooldown: 0, whipMaxCd: BASE_WHIP_CD, whipTime: 0,
-  rushTimer: 0, rushCooldown: 0, rushMaxCd: 5.0, rushDirX: 0, rushDirY: 0, rushTickTimer: 0,
+  rushTimer: 0, rushCooldown: 0, rushMaxCd: 5.0, rushDirX: 0, rushDirY: 0, rushTickTimer: 0, rushHitSet: null,
   funnelActiveTimer: 0, funnelCooldown: 0, funnelMaxCd: 12.0,
+  w4Ammo: 0, w4MaxAmmo: 0, w4ReloadTimer: 0, shoot4AnimTimer: 0,
+  fatumActiveTimer: 0, fatumCooldown: 0, fatumMaxCd: 10.5,
 
   axeSwingTime: 0, axeSwingDur: 0.36, axeComboStep: 0, axeHitApplied: false, axeCooldown: 0,
   meleeDashTimer: 0, meleeDashCooldown: 0, meleeDashTx: 0, meleeDashTy: 0, meleeDashStop: 16,
@@ -807,6 +970,8 @@ let projectiles = [];
 let activeWhips = [];
 let activeFunnels = [];
 let hangarFunnels = [];
+let activeFatum = null;
+let hangarFatum = null;
 let funnelSfxCd = 0;
 let particles = [];
 let ripples = [];
@@ -982,6 +1147,9 @@ function closePauseMenu() {
 function showTitleMenu() {
   sfx.stopBgm();
   hideMegaBossComms();
+  state.freedomIntro = null;
+  setCameraElevation(33);
+  activateGroundTheater('ruins');
   state.mode = 'title';
   state.paused = true;
   state.dying = false;
@@ -1041,27 +1209,27 @@ function renderUnitSelectGrid(factionId, tierFilter = state.unitTierFilter || 'A
       b.classList.toggle('active', b.getAttribute('data-tier') === tierFilter);
     });
   }
+  const tierOrd = { S: 0, A: 1, B: 2, C: 3 };
   const units = Object.values(PLAYABLE_UNITS)
-    .filter((u) => u.faction === factionId && (tierFilter === 'ALL' || u.tier === tierFilter));
+    .filter((u) => u.faction === factionId && (tierFilter === 'ALL' || u.tier === tierFilter))
+    .sort((a, b) => (tierOrd[a.tier] ?? 9) - (tierOrd[b.tier] ?? 9));
   unitGridDynamic.innerHTML = '';
   const tierColors = { S: '#fbbf24', A: '#60a5fa', B: '#4ade80', C: '#cbd5e1' };
   for (const u of units) {
     const card = document.createElement('div');
-    card.className = 'faction-card';
-    card.style.padding = '10px 12px';
-    card.style.gap = '12px';
-    const imgUrl = getPortraitDataUrl(u.id);
+    card.className = 'faction-card unit-select-card';
+    const imgUrl = getPortraitDataUrl(u.portraitKey || u.id);
     const w3Name = u.builtin3?.short || '—';
+    const w4Line = u.builtin4 ? `<div class="faction-desc unit-select-wep" title="[4] ${u.builtin4.short}">[4] ${u.builtin4.short}</div>` : '';
     card.innerHTML = `
-      <img class="faction-portrait" style="width:72px;height:72px;" src="${imgUrl}" alt="${u.nameZh}" />
-      <div style="min-width:0;">
-        <div class="faction-badge" style="color:${tierColors[u.tier] || '#fff'};margin-bottom:4px;">${u.tier} 級 · ${u.id}${u.isNonHumanoid ? ' · 特殊' : ''}</div>
-        <div class="faction-name" style="font-size:16px;margin-bottom:4px;">${u.nameZh}</div>
-        <div class="faction-desc" style="font-size:11.5px;line-height:1.45;">
-          [1] ${u.rifleLabel}<br/>
-          [2] ${u.meleeLabel}<br/>
-          [3] ${w3Name}
-        </div>
+      <img class="faction-portrait unit-select-portrait" src="${imgUrl}" alt="${u.nameZh}" />
+      <div class="unit-select-info">
+        <div class="faction-badge unit-select-badge" style="color:${tierColors[u.tier] || '#fff'};">${u.tier} 級 · ${u.id}${u.isNonHumanoid ? ' · 特殊' : ''}</div>
+        <div class="faction-name unit-select-name">${u.nameZh}</div>
+        <div class="faction-desc unit-select-wep" title="[1] ${u.rifleLabel}">[1] ${u.rifleLabel}</div>
+        <div class="faction-desc unit-select-wep" title="[2] ${u.meleeLabel}">[2] ${u.meleeLabel}</div>
+        <div class="faction-desc unit-select-wep" title="[3] ${w3Name}">[3] ${w3Name}</div>
+        ${w4Line}
       </div>
     `;
     card.addEventListener('click', () => {
@@ -1089,6 +1257,9 @@ function showUnitSelect(factionId) {
 }
 
 function openHangar() {
+  state.freedomIntro = null;
+  setCameraElevation(33);
+  activateGroundTheater('ruins');
   state.mode = 'hangar';
   state.paused = true;
   state.shake = 0;
@@ -1222,9 +1393,12 @@ function renderHangarSelectors() {
       b.addEventListener('click', () => {
         const uMeta = PLAYABLE_UNITS[item.id];
         const bw = uMeta?.builtin3?.weapon;
-        const isSeedCannon = (w.key === 'rifle' && !!uMeta?.beam?.seedCannon) || (w.key === 'special' && !!uMeta?.builtin3?.seedCannon);
+        const bw4 = uMeta?.builtin4?.weapon;
+        const isSeedCannon = (w.key === 'rifle' && !!uMeta?.beam?.seedCannon) || (w.key === 'special' && !!uMeta?.builtin3?.seedCannon) || (w.key === 'w4' && !!uMeta?.builtin4?.seedCannon);
         let dur = 0.65;
         let budget = 1;
+        hangarFatum = null;
+        if (w.key !== 'w4' && !(w.key === 'special' && bw === 'funnel')) hangarFunnels = [];
         if (item.isShip) {
           dur = item.id === 'ship_whitebase' ? 2.4 : 1.9;
           budget = 1;
@@ -1242,6 +1416,46 @@ function renderHangarSelectors() {
             budget = 0;
             sfx.playPlasmaBlade();
           }
+        } else if (w.key === 'w4' && bw4 === 'funnel') {
+          budget = 0;
+          dur = 3.8;
+          sfx.playBeam(false);
+          hangarFunnels = [];
+          const fMeshes = ['2098', '2099', '2098', '2099', '2098', '2099', '2099', '2099'];
+          const fCount = uMeta.builtin4.count || 8;
+          for (let fi = 0; fi < fCount; fi++) {
+            const a = (fi / fCount) * Math.PI * 2 + 0.35;
+            const dist = 54 + (fi % 2) * 24;
+            hangarFunnels.push({
+              mesh: fMeshes[fi % fMeshes.length],
+              x: MAP_CX, y: MAP_CY, z: 22,
+              goalX: MAP_CX + Math.cos(a) * dist,
+              goalY: MAP_CY + Math.sin(a) * dist,
+              goalZ: 24 + (fi % 3) * 8,
+              yaw: a,
+              fireCd: 0.45 + fi * 0.12,
+              age: 0,
+            });
+          }
+        } else if (w.key === 'w4' && bw4 === 'fatum') {
+          budget = 0;
+          dur = 4.5;
+          const fa = state.hangarAngle;
+          const endX = MAP_CX + Math.cos(fa) * 82;
+          const endY = MAP_CY + Math.sin(fa) * 82;
+          hangarFatum = {
+            x: MAP_CX, y: MAP_CY, z: 22,
+            startX: MAP_CX, startY: MAP_CY, endX, endY,
+            goalX: endX, goalY: endY, goalZ: 26,
+            yaw: fa, pitch: 0, phase: 'launch',
+            age: 0, retargetCd: 0.9, fireCd: 0.35,
+          };
+          sfx.playQuickBoost();
+          sfx.playPlasmaBlade();
+        } else if (w.key === 'w4') {
+          budget = 1;
+          dur = item.id === 'O15019' ? 1.05 : 0.78;
+          sfx.playHitClank();
         } else if (w.key === 'special' && bw === 'whip') {
           budget = 0;
           dur = 0.85;
@@ -1289,12 +1503,28 @@ function renderHangarSelectors() {
           dur = isSeedCannon ? 0.72 : (bw === 'missile' ? 0.85 : 0.65);
           sfx.playHitClank();
         }
+        let hangarWindup = 0.04;
+        const hRigMeta = heroModels[item.id]?.inspection?.rigMeta;
+        if (w.key === 'rifle' && (hRigMeta?.muzzleNodes?.slot1FireTime || 0) >= 0.40) {
+          const actSpd = hRigMeta.actions?.shoot1?.speed || 1.2;
+          hangarWindup = Math.max(0.04, (hRigMeta.muzzleNodes.slot1FireTime / actSpd) - 0.03);
+          dur = Math.max(dur, hangarWindup + 0.62);
+        } else if (w.key === 'special' && bw === 'missile' && (hRigMeta?.muzzleNodes?.slot3FireTime || 0) >= 0.22) {
+          const actSpd3 = hRigMeta.actions?.shoot3?.speed || 1.2;
+          hangarWindup = Math.max(0.04, (hRigMeta.muzzleNodes.slot3FireTime / actSpd3) - 0.02);
+          dur = Math.max(dur, hangarWindup + 0.72);
+        } else if (w.key === 'w4' && bw4 === 'asr' && (hRigMeta?.muzzleNodes?.slot4FireTime || 0) >= 0.40) {
+          const actSpd4 = hRigMeta.actions?.shoot4?.speed || 1.0;
+          hangarWindup = Math.max(0.04, (hRigMeta.muzzleNodes.slot4FireTime / actSpd4) - 0.04);
+          dur = Math.max(dur, hangarWindup + 0.75);
+        }
         state.hangarWeapon = w.key;
         state.hangarAction = 'attack';
         state.hangarAttackDur = dur;
         state.hangarAttackTimer = dur;
         state.hangarAttackStart = state.time;
-        hangarShotCd = 0.04;
+        state.hangarAttackSeq = (state.hangarAttackSeq || 0) + 1;
+        hangarShotCd = hangarWindup;
         hangarShotBudget = budget;
         hangarVulcanCd = 0.04;
         hangarVulcanStep = 0;
@@ -1334,6 +1564,7 @@ function selectHangarUnit(idx) {
   state.hangarMeleeStep = 0;
   hangarShots = [];
   hangarFunnels = [];
+  hangarFatum = null;
   hangarShotCd = 0;
   hangarShotBudget = 0;
   hangarVulcanCd = 0;
@@ -1368,10 +1599,12 @@ function selectHangarUnit(idx) {
     { key: 'orb',  label: '▸ 三艦同盟（歐普）', cls: 'orb',  match: (u) => !u.isShip && u.factionId === 'orb' },
     { key: 'ship', label: t('hangar.cat.ship'), cls: 'ship', match: (u) => !!u.isShip },
   ];
+  const tierOrdH = { S: 0, A: 1, B: 2, C: 3 };
   groups.forEach((g) => {
     const items = HANGAR_CATALOG
       .map((u, i) => ({ u, i }))
-      .filter(({ u }) => g.match(u));
+      .filter(({ u }) => g.match(u))
+      .sort((a, b) => (g.key === 'ship' ? 0 : ((tierOrdH[a.u.tier] ?? 9) - (tierOrdH[b.u.tier] ?? 9))));
     if (!items.length) return;
     const sec = document.createElement('div');
     sec.className = 'hangar-cat-group';
@@ -1408,7 +1641,12 @@ function startGameWithFaction(factionId, unitId = null) {
   state.faction = unit.faction;
   state.unitId = unit.id;
   state.mode = 'playing';
-  modelLoader.ensureBattleAssets({ unitId: unit.id, faction: state.faction, isSpace: isSpaceMap() });
+  const activeMapStart = getActiveMap();
+  if (typeof activeMapStart.lightingIdx === 'number') {
+    state.lightPresetIdx = activeMapStart.lightingIdx;
+  }
+  modelLoader.ensureTheaterAssets(state.mapId);
+  modelLoader.ensureBattleAssets({ unitId: unit.id, faction: state.faction, isSpace: isSpaceMap(), mapId: state.mapId });
   state.targetZoom = getPreferredBattleZoom();
   state.zoom = state.targetZoom;
   try { screen.orientation?.lock?.('landscape')?.catch?.(() => {}); } catch {}
@@ -1489,6 +1727,7 @@ function applyI18n() {
     btnZoom.textContent = t('set.zoom_btn', { val: shownZoom.toFixed(1) });
     btnZoom.classList.toggle('active', Math.abs(shownZoom - getDefaultZoom()) > 0.05);
   }
+  syncQualityUi();
   if (btnLight) btnLight.textContent = `[G] ${t(`light.${state.lightPresetIdx}`)}`;
   if (btnMute) {
     btnMute.textContent = t('set.mute_btn', { val: sfx.muted ? 'OFF' : 'ON' });
@@ -1587,7 +1826,9 @@ document.getElementById('btn-start-play').addEventListener('click', () => {
 });
 document.getElementById('btn-map-back')?.addEventListener('click', showTitleMenu);
 document.getElementById('choose-map-ruins')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'ruins'; showFactionSelect(); });
-document.getElementById('choose-map-abaoaqu')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'abaoaqu'; showFactionSelect(); });
+document.getElementById('choose-map-abaoaqu')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'abaoaqu'; modelLoader.ensureTheaterAssets('abaoaqu'); showFactionSelect(); });
+document.getElementById('choose-map-african_desert')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'african_desert'; modelLoader.ensureTheaterAssets('african_desert'); showFactionSelect(); });
+document.getElementById('choose-map-onogoro')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'onogoro'; modelLoader.ensureTheaterAssets('onogoro'); showFactionSelect(); });
 document.getElementById('btn-open-settings').addEventListener('click', () => { sfx.unlock(); openTitleSettings(); });
 document.getElementById('btn-open-hangar').addEventListener('click', () => { sfx.unlock(); openHangar(); });
 document.getElementById('btn-faction-back').addEventListener('click', showMapSelect);
@@ -1647,6 +1888,7 @@ function createEnemyMs(msType, x, y, z = 0, wave = 1, perched = false) {
   return {
     id: nextEntityId++,
     type: msType,
+    enemyFaction: uMeta?.faction || 'zaft',
     label: uMeta ? uMeta.nameZh : msType,
     isEnemy: true,
     isMs: true,
@@ -1709,29 +1951,58 @@ function getLivingBosses() {
   return state.activeBosses;
 }
 
-function pickRandomBTierBossTypes(faction, count) {
-  const fpool = SD_FACTION_POOLS[faction] || SD_FACTION_POOLS.ea;
-  const pool = fpool.bosses.map((id) => `boss_${id}`);
-  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+function sampleUniqueWeighted(pool, count) {
+  const remaining = [...pool];
   const out = [];
-  for (let i = 0; i < count; i++) {
-    out.push(i < shuffled.length ? shuffled[i] : pool[Math.floor(Math.random() * pool.length)]);
+  while (out.length < count && remaining.length > 0) {
+    const picked = remaining[Math.floor(Math.random() * remaining.length)];
+    out.push(picked);
+    for (let i = remaining.length - 1; i >= 0; i--) {
+      if (remaining[i] === picked) remaining.splice(i, 1);
+    }
   }
   return out;
 }
 
-function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, bossEncTotal = 1) {
+function pickInitialMookId(idx = 0) {
+  const pool = SD_FACTION_POOLS[state.faction] || SD_FACTION_POOLS.ea;
+  if (pool.dualFaction) {
+    if (idx % 2 === 0) return pool.mooksEa[Math.floor(Math.random() * pool.mooksEa.length)];
+    return pickZaftMookForMap(state.mapId, pool.mooksZaft);
+  }
+  if (pool.enemyFaction === 'zaft') {
+    return pickZaftMookForMap(state.mapId, pool.mooks);
+  }
+  return pool.mooks[Math.floor(Math.random() * pool.mooks.length)];
+}
+
+function pickRandomBTierBossTypes(faction, count) {
+  const fpool = SD_FACTION_POOLS[faction] || SD_FACTION_POOLS.ea;
+  const rawEscorts = (faction === 'ea' || faction === 'orb')
+    ? getZaftBEscortsForMap(state.mapId, fpool.bEscorts || fpool.bEscortsZaft || fpool.bosses)
+    : (fpool.bEscorts || fpool.bEscortsZaft || fpool.bosses);
+  const picked = sampleUniqueWeighted(rawEscorts, count);
+  while (picked.length < count && rawEscorts.length > 0) {
+    picked.push(rawEscorts[Math.floor(Math.random() * rawEscorts.length)]);
+  }
+  return picked.map((id) => `boss_${id}`);
+}
+
+function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, bossEncTotal = 1, opts = {}) {
   const unitCode = bossType.replace(/^boss_/, '');
-  const meta = BOSS_META[bossType] || { nameZh: unitCode, portraitKey: unitCode, hpMult: 1.0, spd: 92 };
-  const isMegaBoss = !!meta.isMegaBoss;
+  const uMeta = PLAYABLE_UNITS[unitCode];
+  const meta = BOSS_META[bossType] || { nameZh: uMeta?.nameZh || unitCode, portraitKey: unitCode, hpMult: 1.0, spd: 92 };
+  const isMegaBoss = !!opts.isMegaBoss || (!opts.isEscort && !!meta.isMegaBoss);
+  const isEscort = !!opts.isEscort || uMeta?.tier === 'B';
   const diff = getDifficultyMult(wave);
   const activeTier = getActiveUnit().tier;
   const tierBase = activeTier === 'S' ? 1.38 : (activeTier === 'A' ? 1.24 : (activeTier === 'B' ? 1.12 : 1.0));
   const tierScale = (0.66 + 0.34 * diff) * tierBase;
   const encBoost = Math.pow(1.09, Math.max(0, bossEncTotal - 1));
+  const escortMult = isEscort ? 0.55 : 1.0;
   const baseHp = isMegaBoss
-    ? (3350 + Math.max(0, wave - 2) * 360) * tierScale * encBoost
-    : (2050 + Math.max(0, wave - 2) * 260) * tierScale * encBoost * (meta.hpMult || 1.0) * squadHpScale;
+    ? (3150 + Math.max(0, wave - 2) * 340) * tierScale * encBoost * squadHpScale
+    : (2000 + Math.max(0, wave - 2) * 240) * tierScale * encBoost * (meta.hpMult || 1.0) * squadHpScale * escortMult;
   const hp = Math.round(baseHp);
   // Progressive Ranged Armor vs Weapon 1 starting Boss #3 (bypassed 100% by Melee & Weapon 3!)
   const rangedArmorPct = bossEncTotal >= 9
@@ -1742,20 +2013,22 @@ function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, 
   return {
     id: nextEntityId++,
     type: bossType,
-    label: meta.nameZh || (meta.labelKey ? t(meta.labelKey) : unitCode),
-    portraitKey: meta.portraitKey,
+    enemyFaction: opts.enemyFaction || uMeta?.faction || 'zaft',
+    label: uMeta?.nameZh || meta.nameZh || (meta.labelKey ? t(meta.labelKey) : unitCode),
+    portraitKey: uMeta?.portraitKey || meta.portraitKey || unitCode,
     hoverGlide: !!meta.hoverGlide,
-    bossSpd: meta.spd || 86,
+    bossSpd: meta.spd || 90,
     isEnemy: true,
     isBoss: true,
     isMegaBoss,
+    isIntruder: !!opts.isIntruder,
     bossEncNum: bossEncTotal,
     rangedArmorPct,
     armorBreakTimer: 0,
     encounterNum: isMegaBoss ? encounterNum : 0,
     damagedDialogShown: false,
     isMs: true,
-    x: sx, y: sy, z: 0, vx: 0, vy: 0,
+    x: sx, y: sy, z: isSpaceMap() ? 12 : sampleStageTerrainZ(sx, sy), vx: 0, vy: 0,
     hp, maxHp: hp,
     radius: (unitCode === 'O15067' || unitCode === 'O15070') ? 20 : 13,
     height: (unitCode === 'O15067' || unitCode === 'O15070') ? 46 : 32,
@@ -1767,9 +2040,9 @@ function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, 
     heavyCd: isMegaBoss ? 2.6 : (3.0 + Math.random() * 1.1),
     whipCd: 4.5, whipTime: 0,
     slashTime: 0, slashDur: 0.56, slashHitDone: false,
-    gatlingRecoil: 0,
+    gatlingRecoil: 0, cannonTime: 0,
     muzzlePos: { x: sx, y: sy, z: 22 },
-    evadeCd: isMegaBoss ? 1.25 : (bossType === 'boss_kampfer' ? 1.2 : 1.8),
+    evadeCd: isMegaBoss ? 1.25 : 1.75,
     evadeTimer: 0,
     smokeCd: 0, hitFlash: 0,
     hitstunTimer: 0, paralysisTimer: 0,
@@ -1777,47 +2050,181 @@ function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, 
   };
 }
 
+function findFreedomLandingPos() {
+  const pb = getActivePlayableBounds();
+  const minX = pb.minX + 75, maxX = pb.maxX - 75;
+  const minY = pb.minY + 75, maxY = pb.maxY - 75;
+  const toCx = Math.atan2(MAP_CY - mech.y, MAP_CX - mech.x);
+  const candAngles = [
+    -Math.PI * 0.5, -Math.PI * 0.35, -Math.PI * 0.65, toCx,
+    0, Math.PI, -Math.PI * 0.18, -Math.PI * 0.82,
+    Math.PI * 0.25, Math.PI * 0.75, Math.PI * 0.5, toCx + 0.5,
+  ];
+  const dist = 115;
+  let fallback = null;
+  for (const ang of candAngles) {
+    const cx = clamp(mech.x + Math.cos(ang) * dist, minX, maxX);
+    const cy = clamp(mech.y + Math.sin(ang) * dist, minY, maxY);
+    const probe = { x: cx, y: cy, z: 0 };
+    resolveBuildingCollisions(probe, 20);
+    const disp = Math.hypot(probe.x - cx, probe.y - cy);
+    if (!fallback) fallback = { x: probe.x, y: probe.y };
+    if (disp < 4) {
+      return { x: probe.x, y: probe.y, z: isSpaceMap() ? 12 : sampleStageTerrainZ(probe.x, probe.y) };
+    }
+  }
+  const fx = fallback ? fallback.x : clamp(mech.x, minX, maxX);
+  const fy = fallback ? fallback.y : clamp(mech.y - 110, minY, maxY);
+  return { x: fx, y: fy, z: isSpaceMap() ? 12 : sampleStageTerrainZ(fx, fy) };
+}
+
 function spawnFactionBoss(wave) {
   state.bossEncounterCount++;
-  const enc = state.bossEncounterCount; // 1, 2, 3, 4, 5, 6, 7, 8, 9, ...
+  const enc = state.bossEncounterCount;
   const isMegaWave = (enc % 3 === 0);
-  const spawnList = [];
-
   const fpool = SD_FACTION_POOLS[state.faction] || SD_FACTION_POOLS.ea;
-  if (isMegaWave) {
+  const pb = getActivePlayableBounds();
+  const entries = []; // { id, x, y, faction, isMegaBoss, isEscort, isIntruder }
+  let squadLabel = '';
+
+  const pickRand = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const shuffle = (arr) => [...arr].sort(() => Math.random() - 0.5);
+
+  if (state.faction === 'orb') {
+    // Three Ships Alliance: face BOTH EA and ZAFT bosses simultaneously (they fight each other!)
+    if (isMegaWave) {
+      state.normalBossesDefeated = 0;
+      state.megaBossEncounters++;
+      const eaSquad = Math.random() < 0.5 ? ['O15029', 'O15022', 'O15016'] : ['O15077', 'O15051', 'O15063'];
+      const zaftUseProv = Math.random() < 0.5;
+      eaSquad.forEach((id, i) => {
+        entries.push({ id, side: 'W', idx: i, total: eaSquad.length, faction: 'ea', isMegaBoss: i === 0 });
+      });
+      if (zaftUseProv) {
+        const bEscPool = getZaftBEscortsForMap(state.mapId, fpool.bEscortsZaft || []);
+        const bEsc = sampleUniqueWeighted(bEscPool, 2);
+        const zList = ['O16022', ...bEsc];
+        zList.forEach((id, i) => {
+          entries.push({ id, side: 'E', idx: i, total: zList.length, faction: 'zaft', isMegaBoss: i === 0, isEscort: i > 0 });
+        });
+        squadLabel = '三勢力大混戰（聯合三機 VS 神意隊）';
+      } else {
+        const zList = shuffle(['O16008', 'O16011', 'O16012', 'O16013']).slice(0, 3);
+        zList.forEach((id, i) => {
+          entries.push({ id, side: 'E', idx: i, total: zList.length, faction: 'zaft', isMegaBoss: i === 0 });
+        });
+        squadLabel = '三勢力大混戰（聯合三機 VS 札夫特小強）';
+      }
+    } else {
+      const eaId = pickRand(fpool.bossesEa);
+      const zaftId = pickRand(fpool.bossesZaft);
+      entries.push({ id: eaId, side: 'W', idx: 0, total: 1, faction: 'ea', isMegaBoss: false });
+      entries.push({ id: zaftId, side: 'E', idx: 0, total: 1, faction: 'zaft', isMegaBoss: false });
+    }
+  } else if (isMegaWave) {
     state.normalBossesDefeated = 0;
     state.megaBossEncounters++;
-    spawnList.push(`boss_${fpool.megaBoss}`);
-    const escortCount = Math.max(0, Math.floor(enc / 3) - 1);
-    if (escortCount > 0) {
-      spawnList.push(...pickRandomBTierBossTypes(state.faction, escortCount));
+    const squads = fpool.megaSquads || [];
+    const chosen = squads.length > 0 ? pickRand(squads) : null;
+    if (chosen) {
+      squadLabel = chosen.label || '';
+      if (chosen.leader && chosen.bEscortCount) {
+        const escPool = fpool.enemyFaction === 'zaft'
+          ? getZaftBEscortsForMap(state.mapId, fpool.bEscorts || [])
+          : (fpool.bEscorts || []);
+        const escIds = sampleUniqueWeighted(escPool, chosen.bEscortCount);
+        const all = [chosen.leader, ...escIds];
+        all.forEach((id, i) => {
+          entries.push({ id, side: 'N', idx: i, total: all.length, faction: fpool.enemyFaction, isMegaBoss: i === 0, isEscort: i > 0 });
+        });
+      } else {
+        const all = chosen.members || [fpool.megaBoss];
+        all.forEach((id, i) => {
+          entries.push({ id, side: 'N', idx: i, total: all.length, faction: fpool.enemyFaction, isMegaBoss: i === 0 });
+        });
+      }
+    } else {
+      entries.push({ id: fpool.megaBoss, side: 'N', idx: 0, total: 1, faction: fpool.enemyFaction, isMegaBoss: true });
     }
   } else {
-    const bCount = 1 + Math.floor(enc / 3);
-    spawnList.push(...pickRandomBTierBossTypes(state.faction, bCount));
+    // Normal Boss Wave: random A-rank boss(es)
+    const bCount = enc >= 5 ? 2 : 1;
+    const picks = shuffle(fpool.bosses).slice(0, bCount);
+    picks.forEach((id, i) => {
+      entries.push({ id, side: 'N', idx: i, total: picks.length, faction: fpool.enemyFaction, isMegaBoss: false });
+    });
   }
 
-  const gate = SPAWN_GATES[0]; // Dramatic north avenue entry!
-  const total = spawnList.length;
-  const bScale = total >= 3 ? 0.72 : (total === 2 ? 0.84 : 1.0);
+  // Fair multi-boss squad HP curve
+  const totalMain = entries.length;
+  const squadHpScale = totalMain <= 1 ? 1.0 : (totalMain === 2 ? 0.78 : (totalMain === 3 ? 0.62 : (totalMain === 4 ? 0.52 : 0.46)));
+
   let megaBossRef = null;
+  let freedomBossRef = null;
   const spawned = [];
 
-  for (let i = 0; i < total; i++) {
-    const spreadX = (i - (total - 1) * 0.5) * 86 + (Math.random() - 0.5) * 18;
-    let sx = clamp(MAP_CX + spreadX, 240, WORLD_W - 240);
-    let sy = gate.y + 30 + (i % 2) * 18;
-    if (isMegaWave && isSpaceMap() && i === 0) {
-      if (state.faction === 'zaft') { sx = 280; sy = 430; }
-      else { sx = WORLD_W - 280; sy = 340; }
+  for (const e of entries) {
+    let sx, sy;
+    const bossDist = 300 + (e.idx % 2) * 55;
+    if (e.side === 'W') {
+      sx = clamp(mech.x - bossDist - (e.idx % 2) * 32, pb.minX + 60, pb.maxX - 60);
+      sy = clamp(mech.y - 70 + (e.idx - (e.total - 1) * 0.5) * 90, pb.minY + 60, pb.maxY - 60);
+    } else if (e.side === 'E') {
+      sx = clamp(mech.x + bossDist + (e.idx % 2) * 32, pb.minX + 60, pb.maxX - 60);
+      sy = clamp(mech.y - 70 + (e.idx - (e.total - 1) * 0.5) * 90, pb.minY + 60, pb.maxY - 60);
+    } else {
+      const spreadX = (e.idx - (e.total - 1) * 0.5) * 88 + (Math.random() - 0.5) * 16;
+      const preferNorth = mech.y - pb.minY > 260;
+      sx = clamp(mech.x + spreadX, pb.minX + 60, pb.maxX - 60);
+      sy = clamp(mech.y + (preferNorth ? -bossDist : bossDist) + (e.idx % 2) * 26, pb.minY + 60, pb.maxY - 60);
     }
-    const boss = createBossUnit(spawnList[i], wave, sx, sy, bScale, state.megaBossEncounters, enc);
-    modelLoader.ensureHero(spawnList[i].replace(/^boss_/, ''));
+    const boss = createBossUnit(`boss_${e.id}`, wave, sx, sy, squadHpScale, state.megaBossEncounters, enc, {
+      enemyFaction: e.faction,
+      isMegaBoss: e.isMegaBoss,
+      isEscort: e.isEscort,
+    });
+    resolveBuildingCollisions(boss, boss.radius + 6);
+    boss.z = isSpaceMap() ? 12 : sampleStageTerrainZ(boss.x, boss.y);
+    modelLoader.ensureHero(e.id);
     destructibles.push(boss);
     state.activeBosses.push(boss);
     spawned.push(boss);
-    if (boss.isMegaBoss) megaBossRef = boss;
-    addWindShockwave(sx, sy, boss.isMegaBoss ? 160 : 120, boss.isMegaBoss ? 2.2 : 1.7, 280);
+    if (boss.isMegaBoss && !megaBossRef) megaBossRef = boss;
+    addWindShockwave(boss.x, boss.y, boss.isMegaBoss ? 155 : 118, boss.isMegaBoss ? 2.1 : 1.6, 270);
+  }
+
+  // 30% Freedom Gundam (O15019) third-party intrusion with full-world-freeze sky-drop landing!
+  if ((fpool.freedomIntrudeChance || 0) > 0 && Math.random() < fpool.freedomIntrudeChance) {
+    const land = findFreedomLandingPos();
+    const fBoss = createBossUnit('boss_O15019', wave, land.x, land.y, 0.80, state.megaBossEncounters, enc, {
+      enemyFaction: 'orb',
+      isMegaBoss: true,
+      isIntruder: true,
+    });
+    fBoss.z = land.z + 330;
+    const faceA = Math.atan2(mech.y - land.y, mech.x - land.x);
+    fBoss.aimYaw = faceA;
+    fBoss.legYaw = faceA;
+    fBoss.evadeTimer = 0.25;
+    modelLoader.ensureHero('O15019');
+    destructibles.push(fBoss);
+    state.activeBosses.push(fBoss);
+    spawned.push(fBoss);
+    freedomBossRef = fBoss;
+    state.freedomIntro = {
+      boss: fBoss,
+      t: 0,
+      durLock: 0.35,
+      durDescend: 0.70,
+      durHold: 0.95,
+      landX: land.x,
+      landY: land.y,
+      landZ: land.z,
+      startZ: land.z + 330,
+      savedZoom: state.targetZoom,
+      ghostCd: 0,
+      impactDone: false,
+    };
   }
 
   // Space Mega-Boss Special Event: SCV-70 White Base enters from the flank!
@@ -1826,17 +2233,18 @@ function spawnFactionBoss(wave) {
   }
 
   getLivingBosses();
-  state.waveBannerTimer = 3.5;
-  if (megaBossRef) {
-    const esc = total - 1;
-    const title = esc > 0 ? `${megaBossRef.label} (+${esc}× B-ACE)` : megaBossRef.label;
-    state.waveBannerText = t('banner.megaboss_in', { boss: title });
+  state.waveBannerTimer = 3.8;
+  const freedomTag = freedomBossRef ? '  ⚠ 自由鋼彈亂入！' : '';
+  if (squadLabel) {
+    state.waveBannerText = t('banner.megaboss_in', { boss: squadLabel }) + freedomTag;
+  } else if (megaBossRef) {
+    state.waveBannerText = t('banner.megaboss_in', { boss: megaBossRef.label }) + freedomTag;
   } else {
-    const names = spawned.map((b) => b.label).join(' & ');
-    state.waveBannerText = t('banner.boss_in', { boss: names });
+    const names = spawned.filter((b) => !b.isIntruder).map((b) => b.label).join(' & ');
+    state.waveBannerText = t('banner.boss_in', { boss: names }) + freedomTag;
   }
   sfx.playBossWarning();
-  if (megaBossRef) {
+  if (!freedomBossRef && megaBossRef) {
     triggerMegaBossComms(megaBossRef, 'intro');
   }
 }
@@ -1847,17 +2255,17 @@ function spawnReinforcementUnit() {
     ? candidates[Math.floor(Math.random() * candidates.length)]
     : SPAWN_GATES[Math.floor(Math.random() * SPAWN_GATES.length)];
 
-  const sx = clamp(gate.x + (Math.random() - 0.5) * gate.jitterX, 195, WORLD_W - 195);
-  const sy = clamp(gate.y + (Math.random() - 0.5) * gate.jitterY, 195, WORLD_H - 195);
+  const sx = clamp(gate.x + (Math.random() - 0.5) * gate.jitterX, Math.max(195, getActivePlayableBounds().minX + 15), Math.min(WORLD_W - 195, getActivePlayableBounds().maxX - 15));
+  const sy = clamp(gate.y + (Math.random() - 0.5) * gate.jitterY, Math.max(195, getActivePlayableBounds().minY + 15), Math.min(WORLD_H - 195, getActivePlayableBounds().maxY - 15));
 
-  const mookPool = (SD_FACTION_POOLS[state.faction] || SD_FACTION_POOLS.ea).mooks;
-  const msType = mookPool[Math.floor(Math.random() * mookPool.length)];
+  const msType = pickInitialMookId(Math.floor(Math.random() * 2));
   modelLoader.ensureHero(msType);
-  const unit = createEnemyMs(msType, sx, sy, isSpaceMap() ? 12 : 0, state.wave, false);
+  const spawnZ = isSpaceMap() ? 12 : sampleStageTerrainZ(sx, sy);
+  const unit = createEnemyMs(msType, sx, sy, spawnZ, state.wave, false);
 
   destructibles.push(unit);
   addParticle({
-    x: sx, y: sy, z: 6, vx: 0, vy: 0, vz: 18,
+    x: sx, y: sy, z: spawnZ + 6, vx: 0, vy: 0, vz: 18,
     size: 16, growRate: 14, sprite: 22, age: 0, life: 0.4,
     r: 0.9, g: 0.85, b: 0.75, alpha: 0.7,
   });
@@ -1899,6 +2307,7 @@ function resetRun() {
   state.bossEncounterCount = 0;
   state.megaBossEncounters = 0;
   hideMegaBossComms();
+  state.freedomIntro = null;
   state.spawnTimer = 2.8;
   state.activeBoss = null;
   state.activeBosses = [];
@@ -1914,11 +2323,22 @@ function resetRun() {
 
   const unit = getActiveUnit();
   const inSpace = isSpaceMap();
-  // Safe South-Bottom Spawn: on Space map launch cleanly well ahead of our Friendly Flagship bow (zero ship overlap!)
+  const activeMapCfg = getActiveMap();
+  setCameraElevation(33);
+  if (!inSpace) activateGroundTheater(activeMapCfg.id);
+  else activateGroundTheater('ruins');
+  // Safe spawn: Space launches ahead of Flagship; Desert near south road; Onogoro on north Orb dock overlooking sea
   const spawnX = MAP_CX;
-  const spawnY = inSpace ? 1095 : (WORLD_H - 255);
+  const spawnY = inSpace
+    ? 1095
+    : activeMapCfg.id === 'onogoro'
+      ? 560
+      : activeMapCfg.id === 'african_desert'
+        ? 1265
+        : (WORLD_H - 255);
+  const spawnZ = inSpace ? 12 : 0;
   Object.assign(mech, {
-    x: spawnX, y: spawnY, z: inSpace ? 12 : 0, vx: 0, vy: 0, vz: 0,
+    x: spawnX, y: spawnY, z: spawnZ, vx: 0, vy: 0, vz: 0,
     grounded: !inSpace,
     legYaw: -Math.PI * 0.5, aimYaw: -Math.PI * 0.5,
     stridePhase: 0, footImpact: 0, landingSquat: 0, lastStepIndex: -1,
@@ -1929,8 +2349,10 @@ function resetRun() {
     w2Ammo: 0, w2MaxAmmo: 0, w2Cooldown: 0, w2ReloadTimer: 0, shoot2AnimTimer: 0,
     ammo: unit.baseAmmo, maxAmmo: unit.baseAmmo, reloadTimer: 0, reloadMult: 1.0,
     missileCooldown: 0, missileMaxCd: BASE_MISSILE_CD, whipCooldown: 0, whipMaxCd: BASE_WHIP_CD, whipTime: 0,
-    rushTimer: 0, rushCooldown: 0, rushMaxCd: 5.0, rushDirX: 0, rushDirY: 0, rushTickTimer: 0,
+    rushTimer: 0, rushCooldown: 0, rushMaxCd: 5.0, rushDirX: 0, rushDirY: 0, rushTickTimer: 0, rushHitSet: null,
     funnelActiveTimer: 0, funnelCooldown: 0, funnelMaxCd: 12.0,
+    w4Ammo: 0, w4MaxAmmo: 0, w4ReloadTimer: 0, shoot4AnimTimer: 0,
+    fatumActiveTimer: 0, fatumCooldown: 0, fatumMaxCd: 10.5,
     vulcanCooldown:0, vulcanBurstTimer:0, vulcanSide:1, salvoTime:0, airBlend:0, dashBlend:0, reverse:1, recoilR:0,
     axeSwingTime: 0, axeComboStep: 0, axeCooldown: 0,
     meleeDashTimer: 0, meleeDashCooldown: 0, meleeDashTx: 0, meleeDashTy: 0, meleeDashStop: 16,
@@ -1957,6 +2379,14 @@ function resetRun() {
     mech.specialMaxAmmo = unit.builtin3.ammo;
     mech.twinBazReloadTimer = 0;
   }
+  if (unit.builtin4) {
+    mech.w4Ammo = unit.builtin4.ammo || 0;
+    mech.w4MaxAmmo = unit.builtin4.ammo || 0;
+    mech.w4ReloadTimer = 0;
+    if (unit.builtin4.weapon === 'funnel') mech.funnelMaxCd = unit.builtin4.cd || 12.0;
+    if (unit.builtin4.weapon === 'fatum') mech.fatumMaxCd = unit.builtin4.cd || 10.5;
+  }
+  activeFatum = null;
   mech.beamReady=0;
   state.beamClick=false;
   // Frame player clearly near the bottom of the screen looking North toward the battlefield
@@ -1966,6 +2396,7 @@ function resetRun() {
   projectiles = [];
   activeWhips = [];
   activeFunnels = [];
+  activeFatum = null;
   particlePool.clearArray(particles);
   ripplePool.clearArray(ripples);
   windWavePool.clearArray(windWaves);
@@ -1984,9 +2415,12 @@ function resetRun() {
   pickups = [];
   delayedBlasts = [];
 
-  const mookPool = (SD_FACTION_POOLS[state.faction] || SD_FACTION_POOLS.ea).mooks;
-  const pickMook = () => mookPool[Math.floor(Math.random() * mookPool.length)];
-  const msType = mookPool[0];
+  let initMookIdx = 0;
+  const pickMook = () => {
+    const mId = pickInitialMookId(initMookIdx++);
+    modelLoader.ensureHero(mId);
+    return mId;
+  };
 
   // Initialize Opposing 3-Ship Battle Lines (5 Warships kept; ea/orb use Magellan/Salamis, zaft uses Chibe/Musai)
   spaceFleet = [];
@@ -2099,6 +2533,73 @@ function resetRun() {
     }
     for (const sh of spaceFleet) {
       if (!sh.isFriendly && sh.hp > 0) destructibles.push(sh);
+    }
+  } else if (activeMapCfg.isDesert || activeMapCfg.hasWaterSlow) {
+    const pb = getActivePlayableBounds();
+    const activeThMap = getActiveCityMap();
+    const activeBlds = getActiveStaticBuildings();
+    const hitsStatic = (px, py, pad = 26) => activeBlds.some((sb) =>
+      sb.colliders.some((c) => c.z0 < 3 && px >= c.x0 - pad && px <= c.x1 + pad && py >= c.y0 - pad && py <= c.y1 + pad)
+    );
+    const findClear = (minX, maxX, minY, maxY, requireDry = false) => {
+      for (let tries = 0; tries < 40; tries++) {
+        const px = minX + Math.random() * Math.max(40, maxX - minX);
+        const py = minY + Math.random() * Math.max(40, maxY - minY);
+        if (Math.hypot(px - spawnX, py - spawnY) < 125) continue;
+        if (requireDry && activeThMap.isWater(px, py)) continue;
+        if (!hitsStatic(px, py, 24)) return [px, py];
+      }
+      return [MAP_CX, requireDry ? 460 : 768];
+    };
+    const mookCoords = activeMapCfg.id === 'onogoro'
+      ? [[610, 480], [925, 480], [768, 795], [560, 960], [975, 960], [768, 1105]]
+      : [[920, 740], [768, 565], [610, 790], [885, 845], [625, 690], [768, 885]];
+    destructibles = mookCoords.map(([mx, my], i) => {
+      const mId = pickInitialMookId(i);
+      modelLoader.ensureHero(mId);
+      const mz = sampleStageTerrainZ(mx, my);
+      return createEnemyMs(mId, mx, my, mz, 1, false);
+    });
+    if (activeMapCfg.isDesert) {
+      // African Desert: 10 charred soot-black MS wrecks + 16 destructible desert cover obstacles
+      const wreckIds = ['O16002', 'O15004', 'O16017', 'O16014'];
+      for (const wid of wreckIds) modelLoader.ensureHero(wid);
+      for (let i = 0; i < 10; i++) {
+        const [wx, wy] = findClear(pb.minX + 55, pb.maxX - 55, pb.minY + 55, pb.maxY - 55, false);
+        const wid = wreckIds[i % wreckIds.length];
+        destructibles.push({
+          id: nextEntityId++,
+          type: 'charred_ms',
+          label: '機體殘骸',
+          wreckModelId: wid,
+          isEnemy: false,
+          x: wx, y: wy, z: 0,
+          yaw: Math.random() * Math.PI * 2,
+          pitch: 0.72 + Math.random() * 0.50,
+          roll: (Math.random() < 0.5 ? -1 : 1) * (0.50 + Math.random() * 0.60),
+          hp: 260, maxHp: 260,
+          radius: 17, height: 22,
+          smokeCd: Math.random() * 0.5,
+          hitFlash: 0,
+        });
+      }
+      const desertProps = ['sandbag', 'barrier', 'apc', 'ammoPallet', 'fuel', 'asteroid0', 'asteroid1'];
+      for (let i = 0; i < 16; i++) {
+        const [px, py] = findClear(pb.minX + 50, pb.maxX - 50, pb.minY + 50, pb.maxY - 50, false);
+        const prop = makeProp(desertProps[i % desertProps.length], px, py, Math.random() * Math.PI * 2);
+        prop.z = 0;
+        prop.driftVx = 0; prop.driftVy = 0; prop.spinSpeed = 0;
+        destructibles.push(prop);
+      }
+    } else {
+      // Onogoro Island: 12 military dock cover props strictly on dry concrete/island ground
+      const milTypes = ['ammoPallet', 'fuel', 'generator', 'crate', 'barrier'];
+      for (let i = 0; i < 12; i++) {
+        const [px, py] = findClear(pb.minX + 45, pb.maxX - 45, 290, 1220, true);
+        const prop = makeProp(milTypes[i % milTypes.length], px, py, Math.random() * Math.PI * 2);
+        prop.z = 0;
+        destructibles.push(prop);
+      }
     }
   } else {
   destructibles = [
@@ -2565,7 +3066,7 @@ function addFloatingText(x, y, z, text, color = '#ffe078', scale = 1.0, life = 0
 }
 
 function addScorch(x, y, radius, strength = 0.85) {
-  if (cityMap.isWater(x, y)) return;
+  if (getActiveCityMap().isWater(x, y)) return;
   if (scorches.length >= 36) {
     const idx = scorchOverwriteCursor % 36;
     resetScorch(scorches[idx], x, y, radius, strength);
@@ -2581,7 +3082,7 @@ function triggerMsFootstep(ent, isPlayer, sideSign, heavyLanding = false) {
   const rightA = ent.legYaw + Math.PI * 0.5;
   const footX = ent.x + Math.cos(rightA) * (sideSign * 4.8);
   const footY = ent.y + Math.sin(rightA) * (sideSign * 4.8);
-  const inWater = ent.z < 1.5 && cityMap.isWater(footX, footY);
+  const inWater = ent.z < 1.5 && getActiveCityMap().isWater(footX, footY);
 
   ent.footImpact = heavyLanding ? 1.0 : 0.85;
   addWindShockwave(footX, footY, heavyLanding ? 82 : 34, heavyLanding ? 1.35 : 0.58, heavyLanding ? 235 : 145);
@@ -2631,7 +3132,7 @@ function spawnMetalSlugExplosion(x, y, z, big = true) {
   if (big && !state.paused) state.hitstop = Math.max(state.hitstop, 0.03);
   addWindShockwave(x, y, big ? 128 : 70, big ? 1.9 : 1.05, big ? 280 : 220);
 
-  if (cityMap.isWater(x, y) || cityMap.isWater(x + 14, y) || cityMap.isWater(x - 14, y)) {
+  if (getActiveCityMap().isWater(x, y) || getActiveCityMap().isWater(x + 14, y) || getActiveCityMap().isWater(x - 14, y)) {
     addRipple(x, y, big ? 74 : 42);
     for (let i = 0; i < (big ? 10 : 5); i++) {
       const a = Math.random() * Math.PI * 2;
@@ -2750,7 +3251,7 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
     });
   }
 
-  if (t.isMegaBoss && t.hp > 0 && !t.damagedDialogShown && t.hp <= t.maxHp * 0.35) {
+  if (t.isMegaBoss && t.hp > 0 && !t.damagedDialogShown && t.hp <= t.maxHp * 0.45) {
     t.damagedDialogShown = true;
     triggerMegaBossComms(t, 'damaged');
   }
@@ -3224,6 +3725,7 @@ function damagePlayer(dmg, ix, iy, iz) {
     mech.vy = Math.sin(kbAng) * 95;
     mech.pitch = -0.28;
     state.targetZoom = Math.min(1.75, state.zoom * 1.22);
+    state.freedomIntro = null;
     hideMegaBossComms();
     sfx.stopBgm();
     spawnMetalSlugExplosion(ix, iy, Math.max(12, iz), true);
@@ -3407,7 +3909,8 @@ glCanvas.addEventListener('touchcancel', () => {
 }, { passive: true });
 
 glCanvas.addEventListener('mousedown', (e) => {
-  if (state.mode !== 'playing' || state.paused || state.countdownTimer > 0) return;
+  if (e.button === 1) e.preventDefault();
+  if (state.mode !== 'playing' || state.paused || state.countdownTimer > 0 || state.freedomIntro) return;
   sfx.unlock();
   const code = `Mouse${e.button}`;
   state.mouseButtonsDown.add(code);
@@ -3429,6 +3932,7 @@ window.addEventListener('blur', () => {
   state.mouseDownR = false;
 });
 glCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+glCanvas.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
 
 function toggleZoom() {
   const presets = getZoomPresets();
@@ -3790,6 +4294,11 @@ bindTouchBtn(tbtnW3, () => {
 
 bindTouchBtn(tbtnSub, () => {
   const u = getActiveUnit();
+  if (u.builtin4) {
+    state.touchSubHeld = true;
+    if (state.countdownTimer <= 0 && mech.hitstunTimer <= 0 && mech.paralysisTimer <= 0) fireWeapon4();
+    return;
+  }
   if (u.noSubWeapon) return;
   state.touchSubHeld = true;
   if (state.countdownTimer > 0 || mech.hitstunTimer > 0 || mech.paralysisTimer > 0) return;
@@ -3882,9 +4391,26 @@ function updateTouchButtonsUi() {
     _setCls('w3d', tbtnW3, 'dimmed', true);
   }
 
-  // [SUB] Hidden/dimmed for 3-weapon SD units
-  if (unit.noSubWeapon) {
-    _setTxt('subs', tbtnSubSub, '—');
+  // [SUB] Weapon 4 for upgraded SD units, otherwise hidden/dimmed
+  if (unit.builtin4) {
+    const b4 = unit.builtin4;
+    let ready4 = false;
+    let subTxt4 = '';
+    if (b4.weapon === 'fatum') {
+      if (activeFatum) { ready4 = true; subTxt4 = `${mech.fatumActiveTimer.toFixed(1)}s`; }
+      else { ready4 = mech.fatumCooldown <= 0.01; subTxt4 = ready4 ? '' : `${mech.fatumCooldown.toFixed(1)}s`; }
+    } else if (b4.weapon === 'funnel') {
+      if (activeFunnels.length > 0 || mech.funnelActiveTimer > 0) { ready4 = true; subTxt4 = `${mech.funnelActiveTimer.toFixed(1)}s`; }
+      else { ready4 = mech.funnelCooldown <= 0.01; subTxt4 = ready4 ? '' : `${mech.funnelCooldown.toFixed(1)}s`; }
+    } else {
+      ready4 = mech.w4Ammo > 0 && mech.w4ReloadTimer <= 0;
+      subTxt4 = ready4 ? (b4.twin ? `2×${mech.w4Ammo}` : `${mech.w4Ammo}`) : `${mech.w4ReloadTimer.toFixed(1)}s`;
+    }
+    _setTxt('subs', tbtnSubSub, subTxt4);
+    _setCls('suba', tbtnSub, 'auto-fire', (b4.weapon === 'fatum' && !!activeFatum) || (b4.weapon === 'funnel' && activeFunnels.length > 0));
+    _setCls('subd', tbtnSub, 'dimmed', !ready4);
+  } else if (unit.noSubWeapon) {
+    _setTxt('subs', tbtnSubSub, '');
     _setCls('suba', tbtnSub, 'auto-fire', false);
     _setCls('subd', tbtnSub, 'dimmed', true);
   } else {
@@ -3974,7 +4500,7 @@ function triggerQuickBoost() {
   sfx.playQuickBoost();
   state.shake = Math.min(8, state.shake + 2.6);
   addWindShockwave(mech.x, mech.y, 120, 1.85, 290);
-  if (cityMap.isWater(mech.x, mech.y)) addRipple(mech.x, mech.y, 62);
+  if (getActiveCityMap().isWater(mech.x, mech.y)) addRipple(mech.x, mech.y, 62);
   addFlashLight(mech.x - dx * 10, mech.y - dy * 10, mech.z + 18, 1.0, 0.65, 0.25, 95, 2.8, 0.22);
 
   addParticle({
@@ -4008,8 +4534,10 @@ function playerMotion(salvo=false) {
     shoot1Timer: mech.shoot1AnimTimer || 0,
     shoot2Timer: mech.shoot2AnimTimer || 0,
     shoot3Timer: mech.shoot3AnimTimer || 0,
+    shoot4Timer: mech.shoot4AnimTimer || 0,
     rushTimer: mech.rushTimer || 0,
     funnelsDeployed: (mech.funnelActiveTimer || 0) > 0 || activeFunnels.length > 0,
+    fatumDeployed: Boolean(activeFatum),
     shootSeq: mech.shootSeq || 0,
     live:true,template:weapon===1&&getActiveUnit().beam?(mech.beamReady>0?2:1):undefined,
     spray:state.unitId==='ref_gm79',
@@ -4095,7 +4623,9 @@ function firePrimary() {
   const unit = getActiveUnit();
   mech.fireCooldown = unit.baseFireCd / mech.mgRateMult;
   mech.recoilR = 1.0;
-  mech.shoot1AnimTimer = 0.50;
+  mech.shoot1AnimTimer = (unit.beam?.greenCannon || unit.beam?.seedCannon)
+    ? Math.max(0.55, Math.min(0.95, (unit.baseFireCd || 0.9) * 0.85))
+    : 0.50;
   mech.shootSeq = (mech.shootSeq || 0) + 1;
   mech.muzzleAlt = (mech.muzzleAlt || 0) + 1;
   if(unit.beam){
@@ -4258,6 +4788,31 @@ function firePrimary() {
     return;
   }
 
+  if (unit.missilePrimary) {
+    const cnt = unit.missilePrimaryCount || 1;
+    const target = state.lockedTarget;
+    const sdMesh = unit.missilePrimaryMesh || '1312';
+    const pm = pickSdProjectileMesh(unit.id, 'slot1', sdMesh);
+    for (let k = 0; k < cnt; k++) {
+      const mIdx = ((mech.primaryMuzzleIdx || 0) + k) % muzzles.length;
+      const [ox, oy, oz] = muzzles[mIdx] || [mx, my, mz];
+      const fan = cnt > 1 ? ((k - (cnt - 1) * 0.5) * 0.24) : 0;
+      const initA = exactAim + fan;
+      projectiles.push({
+        type: 'missile', friendly: true, dmgKind: 'primary', isCrit: isOverdrive,
+        sdMesh: unit.missilePrimaryMesh || pm.sdMesh, sdScale: pm.sdScale,
+        x: ox, y: oy, z: oz,
+        vx: Math.cos(initA) * 165, vy: Math.sin(initA) * 165, vz: 68 + k * 14,
+        targetRef: target, tx, ty, tz,
+        damage: Math.round(unit.baseDmg * mech.mgDmgMult * critMult), age: 0, life: 2.2, smokeTimer: 0,
+      });
+    }
+    mech.primaryMuzzleIdx = ((mech.primaryMuzzleIdx || 0) + cnt) % muzzles.length;
+    sfx.playMissileLaunch();
+    addFlashLight(mx, my, mz, 1.0, 0.72, 0.28, 72, 2.0, 0.10);
+    return;
+  }
+
   const rigBc = heroModels[unit.id]?.inspection?.beamColors?.slot1;
   const effBeam = unit.beam && rigBc && !unit.beam.color ? { ...unit.beam, color: rigBc } : unit.beam;
   const usedOrigins = unit.twinPrimary
@@ -4277,6 +4832,23 @@ function firePrimary() {
       projectiles.push({
         type: 'bullet',
         beam: { ...effBeam, holdDur, speed: extSpd, range: bRange, length: bRange },
+        piercing: true, hitIds: new Set(), seedPhase: Math.random() * 10,
+        ox, oy, oz,
+        friendly: true, isCrit: isOverdrive,
+        x: ox, y: oy, z: oz,
+        vx: Math.cos(exactAim) * extSpd, vy: Math.sin(exactAim) * extSpd, vz: extVz,
+        damage: Math.round(unit.baseDmg * mech.mgDmgMult * critMult), age: 0,
+        life: bRange / extSpd + holdDur,
+        lit: true,
+      });
+    } else if (effBeam?.greenCannon) {
+      const extSpd = Math.max(2400, (effBeam.speed || 1120) * 2.2);
+      const extVz = clamp((tz - oz) * extSpd / distXY, -340, 340);
+      const holdDur = effBeam.holdDur ?? 0.26;
+      const bRange = effBeam.range || 600;
+      projectiles.push({
+        type: 'bullet',
+        beam: { ...effBeam, holdDur, speed: extSpd, range: bRange, length: bRange, greenCannon: true },
         piercing: true, hitIds: new Set(), seedPhase: Math.random() * 10,
         ox, oy, oz,
         friendly: true, isCrit: isOverdrive,
@@ -4608,25 +5180,28 @@ function fireBeamFangRush() {
   mech.rushMaxCd = Math.max(1.8, (b3.cd || 5.0) * mech.missileCdMult);
   mech.rushCooldown = mech.rushMaxCd;
   mech.rushTickTimer = 0;
+  mech.rushHitSet = new Set();
   mech.axeSwingTime = 0;
   mech.meleeDashTimer = 0;
-  mech.invulnTimer = Math.max(mech.invulnTimer, 0.28);
+  mech.invulnTimer = Math.max(mech.invulnTimer, (b3.duration || 0.24) + 0.08);
   sfx.playPlasmaBlade();
   addWindShockwave(mech.x, mech.y, 110, 1.8, 320);
   addFlashLight(mech.x, mech.y, mech.z + 18, 0.92, 0.96, 1.0, 115, 2.8, 0.16);
 }
 
-function fireFunnelSystem() {
+function fireFunnelSystem(specOverride = null) {
   const unit = getActiveUnit();
-  const b3 = unit.builtin3;
-  if (state.paused || !b3 || b3.weapon !== 'funnel') return;
+  const isW4 = specOverride && specOverride === unit.builtin4;
+  const bF = specOverride || (unit.builtin4?.weapon === 'funnel' ? unit.builtin4 : unit.builtin3);
+  if (state.paused || !bF || bF.weapon !== 'funnel') return;
   if (mech.funnelActiveTimer > 0 || activeFunnels.length > 0 || mech.funnelCooldown > 0) return;
   if (mech.hitstunTimer > 0 || mech.paralysisTimer > 0) return;
-  const dur = b3.duration || 10.0;
-  const count = b3.count || 8;
+  const dur = bF.duration || 10.0;
+  const count = bF.count || 8;
   mech.funnelActiveTimer = dur;
-  mech.funnelMaxCd = Math.max(4.0, (b3.cd || 12.0) * mech.missileCdMult);
-  mech.shoot3AnimTimer = 0.55;
+  mech.funnelMaxCd = Math.max(4.0, (bF.cd || 12.0) * mech.missileCdMult);
+  if (isW4) mech.shoot4AnimTimer = 0.55;
+  else mech.shoot3AnimTimer = 0.55;
   mech.shootSeq = (mech.shootSeq || 0) + 1;
   activeFunnels = [];
   const fMeshes = ['2098', '2099', '2098', '2099', '2098', '2099', '2099', '2099'];
@@ -4645,13 +5220,120 @@ function fireFunnelSystem() {
       retargetTimer: 1.6 + Math.random() * 1.4,
       fireCd: 0.35 + Math.random() * 0.55,
       recallAge: 0,
-      dmg: b3.dmg || 38,
-      beamColor: b3.beamColor || [0.24, 1.0, 0.50],
+      dmg: bF.dmg || 38,
+      beamColor: bF.beamColor || [0.24, 1.0, 0.50],
     });
   }
   sfx.playBeam(false);
   addFlashLight(mech.x, mech.y, mech.z + 26, 0.32, 1.0, 0.56, 125, 2.8, 0.22);
   addWindShockwave(mech.x, mech.y, 96, 1.3, 240);
+}
+
+function fireWeapon4() {
+  const unit = getActiveUnit();
+  const b4 = unit.builtin4;
+  if (state.paused || !b4 || mech.hitstunTimer > 0 || mech.paralysisTimer > 0) return;
+
+  if (b4.weapon === 'funnel') {
+    if (activeFunnels.length > 0 || mech.funnelActiveTimer > 0 || mech.funnelCooldown > 0.01) {
+      state.waveBannerTimer = 1.1;
+      state.waveBannerText = `${b4.short} CD ${(activeFunnels.length > 0 ? mech.funnelActiveTimer : mech.funnelCooldown).toFixed(1)}s`;
+      return;
+    }
+    fireFunnelSystem(b4);
+    return;
+  }
+
+  if (b4.weapon === 'fatum') {
+    if (activeFatum || mech.fatumCooldown > 0.01) {
+      state.waveBannerTimer = 1.1;
+      state.waveBannerText = `${b4.short} CD ${(activeFatum ? mech.fatumActiveTimer : mech.fatumCooldown).toFixed(1)}s`;
+      return;
+    }
+    const tx = state.lockedTarget ? state.lockedTarget.x : state.mouseGroundX;
+    const ty = state.lockedTarget ? state.lockedTarget.y : state.mouseGroundY;
+    const ang = Math.atan2(ty - mech.y, tx - mech.x);
+    mech.aimYaw = ang;
+    mech.shoot4AnimTimer = 0.52;
+    mech.shootSeq = (mech.shootSeq || 0) + 1;
+    const pb = getActivePlayableBounds();
+    const rushDist = b4.rushDist || 165;
+    const endX = clamp(mech.x + Math.cos(ang) * rushDist, pb.minX + 20, pb.maxX - 20);
+    const endY = clamp(mech.y + Math.sin(ang) * rushDist, pb.minY + 20, pb.maxY - 20);
+    mech.fatumActiveTimer = b4.duration || 6.0;
+    mech.fatumMaxCd = Math.max(4.5, (b4.cd || 10.5) * mech.missileCdMult);
+    activeFatum = {
+      phase: 'launch',
+      x: mech.x, y: mech.y, z: mech.z + 18,
+      startX: mech.x, startY: mech.y,
+      endX, endY,
+      yaw: ang, pitch: 0,
+      launchT: 0, launchDur: 0.30,
+      goalX: endX, goalY: endY, goalZ: mech.z + 24,
+      retargetTimer: 0.35, fireCd: 0.25, recallAge: 0,
+      hitSet: new Set(),
+      b4,
+    };
+    sfx.playQuickBoost();
+    sfx.playPlasmaBlade();
+    addWindShockwave(mech.x, mech.y, 118, 1.9, 320);
+    addFlashLight(mech.x, mech.y, mech.z + 20, 0.95, 0.42, 0.65, 120, 2.8, 0.18);
+    return;
+  }
+
+  if (mech.w4Ammo <= 0 || mech.w4ReloadTimer > 0) {
+    state.waveBannerTimer = 1.1;
+    state.waveBannerText = `${b4.short} CD ${mech.w4ReloadTimer.toFixed(1)}s`;
+    return;
+  }
+
+  let tx = state.lockedTarget ? state.lockedTarget.x : state.mouseGroundX;
+  let ty = state.lockedTarget ? state.lockedTarget.y : state.mouseGroundY;
+  const tz = state.lockedTarget ? (state.lockedTarget.z + state.lockedTarget.height * 0.48) : (state.mouseGroundZ + 6);
+  const aim = Math.atan2(ty - mech.y, tx - mech.x);
+  mech.aimYaw = aim;
+  mech.shoot4AnimTimer = (unit.id === 'O15019' ? 0.92 : 0.72);
+  mech.shootSeq = (mech.shootSeq || 0) + 1;
+  mech.w4Ammo--;
+  if (mech.w4Ammo <= 0) {
+    mech.w4ReloadTimer = Math.max(2.5, (b4.cd || 6.8) * mech.missileCdMult);
+  }
+  mech.recoilR = 1.45;
+  state.shake = Math.min(11, state.shake + 6.0);
+  mech.vx -= Math.cos(aim) * 62;
+  mech.vy -= Math.sin(aim) * 62;
+  const muzzles = currentMuzzles(4);
+  const [mx, my, mz] = muzzles[0];
+  const distXY = Math.max(14, Math.hypot(tx - mx, ty - my));
+  const speed = 2500;
+  const holdDur = 0.30;
+  const bRange = 610;
+  const bWidth = b4.beamWidth || 2.4;
+  const vz = clamp((tz - mz) / Math.max(0.03, distXY / speed), -340, 340);
+  const origins = (b4.twin || muzzles.length >= 2)
+    ? (muzzles.length >= 2
+      ? [muzzles[0], muzzles[1]]
+      : (() => {
+          const px = -Math.sin(aim), py = Math.cos(aim);
+          return [[mx - px * 9, my - py * 9, mz], [mx + px * 9, my + py * 9, mz]];
+        })())
+    : [[mx, my, mz]];
+  const eachDmg = b4.dmg || 265;
+  for (const [ox, oy, oz] of origins) {
+    projectiles.push({
+      type: 'bullet',
+      beam: { width: bWidth, length: bRange, range: bRange, speed, color: b4.beamColor || [1.0, 0.14, 0.22], seedCannon: true, holdDur },
+      piercing: true, hitIds: new Set(), seedPhase: Math.random() * 10,
+      ox, oy, oz,
+      friendly: true, dmgKind: 'heavy',
+      x: ox, y: oy, z: oz,
+      vx: Math.cos(aim) * speed, vy: Math.sin(aim) * speed, vz,
+      damage: Math.round(eachDmg * mech.specialDmgMult), age: 0, life: bRange / speed + holdDur,
+    });
+  }
+  sfx.playBeamMagnum();
+  addFlashLight(mx, my, mz, 1.0, 0.22, 0.30, 155, 3.8, 0.18);
+  addWindShockwave(mx, my, 108, 1.6, 300);
 }
 
 function fireSpecialWeapon() {
@@ -4668,6 +5350,11 @@ function fireSpecialWeapon() {
   }
   if (b3.weapon === 'funnel') {
     fireFunnelSystem();
+    return;
+  }
+  if (b3.weapon === 'salvo5' && activeFunnels.length > 0) {
+    state.waveBannerTimer = 1.1;
+    state.waveBannerText = '龍騎兵部署中，無法齊射';
     return;
   }
   if (mech.specialCooldown > 0 || !mech.specialWeapon || mech.specialAmmo <= 0) return;
@@ -4701,7 +5388,32 @@ function fireSpecialWeapon() {
   mech.specialAmmo--;
   mech.recoilR = 1.4;
 
-  if (b3.weapon === 'boomerang') {
+  if (b3.weapon === 'salvo5') {
+    mech.specialCooldown = 0.72;
+    mech.shoot3AnimTimer = 0.55;
+    const cnt = b3.count || 5;
+    const bSpd = 1220;
+    const bCol = b3.beamColor || [0.24, 1.0, 0.50];
+    for (let si = 0; si < cnt; si++) {
+      const [ox, oy, oz] = muzzles[si % muzzles.length] || [mx, my, mz];
+      const fan = (si - (cnt - 1) * 0.5) * 0.055;
+      const aNow = aim + fan;
+      const dXY = Math.max(12, Math.hypot(tx - ox, ty - oy));
+      const vzNow = clamp((tz - oz) / Math.max(0.03, dXY / bSpd), -220, 220);
+      projectiles.push({
+        type: 'bullet',
+        beam: { length: 42, range: 480, speed: bSpd, width: 1.15, color: bCol, spray: true },
+        friendly: true, dmgKind: 'heavy',
+        x: ox, y: oy, z: oz,
+        vx: Math.cos(aNow) * bSpd, vy: Math.sin(aNow) * bSpd, vz: vzNow,
+        damage: Math.round((b3.dmg || 85) * mech.specialDmgMult),
+        age: 0, life: (480 + 42) / bSpd, lit: true,
+      });
+      addFlashLight(ox, oy, oz, 0.24, 1.0, 0.50, 40, 1.2, 0.07);
+    }
+    sfx.playBeam(false);
+    addWindShockwave(mech.x, mech.y, 92, 1.4, 240);
+  } else if (b3.weapon === 'boomerang') {
     mech.specialCooldown = 0.65;
     spawnHomingBoomerangs({
       origins: muzzles,
@@ -5067,6 +5779,26 @@ function fireSlot2Ranged() {
     });
     addFlashLight(mx, my, mz, 1.0, 0.72, 0.28, 118, 2.9, 0.16);
     addWindShockwave(mech.x, mech.y, 90, 1.35, 240);
+  } else if (b2.weapon === 'shotgun') {
+    mech.w2Cooldown = 0.92;
+    const pellets = b2.count || 9;
+    const pSpd = 620;
+    const pLife = 0.62 * (b2.rangeMult || 1.5);
+    const vzBase = clamp((tz - mz) / Math.max(0.05, distXY / pSpd), -150, 150);
+    for (let k = 0; k < pellets; k++) {
+      const spreadA = aim + (k - (pellets - 1) * 0.5) * 0.055 + (Math.random() - 0.5) * 0.02;
+      const sp = pSpd + (Math.random() - 0.5) * 45;
+      projectiles.push({
+        type: 'bullet', friendly: true, dmgKind: 'heavy',
+        x: mx, y: my, z: mz,
+        vx: Math.cos(spreadA) * sp, vy: Math.sin(spreadA) * sp, vz: vzBase,
+        damage: Math.round((b2.dmg || 38) * mech.specialDmgMult), age: 0, life: pLife, lit: (k % 2 === 0),
+      });
+    }
+    sfx.playShotgun();
+    state.shake = Math.min(10, state.shake + 4.2);
+    addFlashLight(mx, my, mz, 1.0, 0.85, 0.42, 108, 2.6, 0.12);
+    addWindShockwave(mx, my, 82, 1.25, 220);
   } else if (b2.seedCannon) {
     mech.w2Cooldown = 0.82;
     sfx.playBeamMagnum();
@@ -5190,7 +5922,7 @@ function executeMeleeStrikeHit() {
   addWindShockwave(sx, sy, isSlam ? 115 : 88, isSlam ? 1.8 : 1.4, 260);
   if (isSlam) {
     addScorch(sx, sy, 20, 0.78);
-    if (cityMap.isWater(sx, sy)) addRipple(sx, sy, 54);
+    if (getActiveCityMap().isWater(sx, sy)) addRipple(sx, sy, 54);
     state.shake = Math.min(9, state.shake + 4.0);
   }
 
@@ -5273,25 +6005,167 @@ function executeMeleeStrikeHit() {
 
 // ======================== COLLISION HELPERS ========================
 function getFloorHeightAt(x, y, currentZ) {
-  return queryFloorHeightAt(staticBuildings, getActiveMap().hasBuildings, x, y, currentZ);
+  const baseZ = sampleStageTerrainZ(x, y);
+  return queryFloorHeightAt(getActiveStaticBuildings(), getActiveMap().hasBuildings, x, y, currentZ, baseZ);
 }
 
 function getCursorSurface(sx, sy) {
-  return queryCursorSurface(staticBuildings, getActiveMap().hasBuildings, isSpaceMap(), sx, sy, state.camX, state.camY, state.zoom);
+  return queryCursorSurface(getActiveStaticBuildings(), getActiveMap().hasBuildings, isSpaceMap(), sx, sy, state.camX, state.camY, state.zoom);
 }
 
 function resolveBuildingCollisions(ent, radius) {
-  resolveBuildings(staticBuildings, getActiveMap().hasBuildings, ent, radius);
+  resolveBuildings(getActiveStaticBuildings(), getActiveMap().hasBuildings, ent, radius);
 }
 
 function hitBuilding(x, y, z) {
-  return testHitBuilding(staticBuildings, getActiveMap().hasBuildings, x, y, z);
+  return testHitBuilding(getActiveStaticBuildings(), getActiveMap().hasBuildings, x, y, z);
+}
+
+// ======================== FREEDOM SKY-DROP CUTSCENE ========================
+function tickCutsceneVfx(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.age += dt;
+    if (p.age >= p.life) { particlePool.release(p); swapRemoveAt(particles, i); continue; }
+    if (p.drag) { const f = Math.exp(-p.drag * dt); p.vx *= f; p.vy *= f; p.vz *= f; }
+    if (p.gravity && !isSpaceMap()) p.vz -= p.gravity * dt;
+    p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt; p.z += (p.vz || 0) * dt;
+    if (p.growRate) p.size += p.growRate * dt;
+    if (p.rotSpeed) p.rot = (p.rot || 0) + p.rotSpeed * dt;
+    if (p.alignVel) p.rot = Math.atan2(-(p.vy || 0) * SIN_E + (p.vz || 0) * COS_E, p.vx || 0.001);
+    if (p.animFrames) p.sprite = p.animStart + Math.min(p.animFrames - 1, Math.floor((p.age / p.life) * p.animFrames));
+  }
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const rp = ripples[i]; rp.age += dt * rp.speed;
+    if (rp.age >= 1.0) { ripplePool.release(rp); swapRemoveAt(ripples, i); }
+  }
+  for (let i = windWaves.length - 1; i >= 0; i--) {
+    const w = windWaves[i]; w.age += dt; w.ringRadius += w.speed * dt; w.strength *= Math.pow(0.18, dt);
+    if (w.age >= w.maxLife || w.strength < 0.05) { windWavePool.release(w); swapRemoveAt(windWaves, i); }
+  }
+  for (let i = flashLights.length - 1; i >= 0; i--) {
+    const fl = flashLights[i]; fl.life -= dt;
+    if (fl.life <= 0) { flashLightPool.release(fl); swapRemoveAt(flashLights, i); }
+  }
+  for (let i = dashGhosts.length - 1; i >= 0; i--) {
+    const g = dashGhosts[i]; g.age += dt;
+    if (g.age >= g.life) { dashGhostPool.release(g); swapRemoveAt(dashGhosts, i); }
+  }
+}
+
+function tickFreedomIntro(dt) {
+  const fi = state.freedomIntro;
+  if (!fi || !fi.boss || fi.boss.hp <= 0) {
+    if (fi) state.targetZoom = fi.savedZoom;
+    state.freedomIntro = null;
+    return;
+  }
+  fi.t += dt;
+  if (state.shake > 0) {
+    state.shake = Math.max(0, state.shake - dt * 22);
+    if (state.shake < 0.05) state.shake = 0;
+  }
+  tickCutsceneVfx(dt);
+
+  const camTgtX = mech.x * 0.35 + fi.landX * 0.65;
+  const camTgtY = mech.y * 0.35 + fi.landY * 0.65;
+  state.camX = lerp(state.camX, camTgtX, Math.min(1, dt * 8));
+  state.camY = lerp(state.camY, camTgtY, Math.min(1, dt * 8));
+  state.targetZoom = Math.min(1.62, Math.max(1.45, fi.savedZoom * 1.12));
+
+  const tDescStart = fi.durLock;
+  const tImpact = fi.durLock + fi.durDescend;
+  const tEnd = tImpact + fi.durHold;
+
+  if (fi.t < tDescStart) {
+    fi.boss.z = fi.startZ;
+    if (Math.random() < 0.65) {
+      const a = Math.random() * Math.PI * 2;
+      const rr = 10 + Math.random() * 24;
+      addParticle({
+        x: fi.landX + Math.cos(a) * rr, y: fi.landY + Math.sin(a) * rr, z: fi.landZ + 2,
+        vx: 0, vy: 0, vz: 95 + Math.random() * 70, size: 4.5, growRate: 8, sprite: 20,
+        age: 0, life: 0.28, r: 0.42, g: 0.90, b: 1.0, alpha: 0.85, emissive: true,
+      });
+    }
+  } else if (fi.t < tImpact) {
+    const u = clamp((fi.t - tDescStart) / fi.durDescend, 0, 1);
+    const e = 1 - Math.pow(1 - u, 2.35);
+    fi.boss.z = lerp(fi.startZ, fi.landZ, e);
+    fi.boss.evadeTimer = 0.25;
+    for (let k = 0; k < 2; k++) {
+      addParticle({
+        x: fi.landX + (Math.random() - 0.5) * 16, y: fi.landY + (Math.random() - 0.5) * 16, z: fi.boss.z + 18,
+        vx: (Math.random() - 0.5) * 35, vy: (Math.random() - 0.5) * 35, vz: 140 + Math.random() * 80,
+        size: 10 + Math.random() * 6, growRate: 24, sprite: 20,
+        age: 0, life: 0.22, r: k === 0 ? 0.45 : 1.0, g: k === 0 ? 0.92 : 0.88, b: k === 0 ? 1.0 : 0.42,
+        alpha: 0.92, emissive: true,
+      });
+    }
+    fi.ghostCd -= dt;
+    if (fi.ghostCd <= 0) {
+      fi.ghostCd = 0.045;
+      const gSnap = enemyMotion(fi.boss);
+      const gObj = dashGhostPool.acquire();
+      resetDashGhost(gObj, gSnap, 0.36, 0.88, 1.0, 'O15019', 0.24);
+      dashGhosts.push(gObj);
+    }
+  } else {
+    if (!fi.impactDone) {
+      fi.impactDone = true;
+      fi.boss.z = fi.landZ;
+      fi.boss.evadeTimer = 0;
+      state.shake = 14.0;
+      addWindShockwave(fi.landX, fi.landY, 225, 2.8, 340);
+      addFlashLight(fi.landX, fi.landY, fi.landZ + 28, 0.50, 0.90, 1.0, 220, 4.4, 0.42);
+      for (let i = 0; i < 26; i++) {
+        const a = (i / 26) * Math.PI * 2 + (Math.random() - 0.5) * 0.16;
+        const spd = 85 + Math.random() * 145;
+        addParticle({
+          x: fi.landX + Math.cos(a) * 14, y: fi.landY + Math.sin(a) * 14, z: fi.landZ + 4,
+          vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, vz: 30 + Math.random() * 75,
+          gravity: 165, drag: 1.8, size: 9 + Math.random() * 7, growRate: 18,
+          sprite: i % 3 === 0 ? 20 : 8, animStart: i % 3 === 0 ? 0 : 8, animFrames: i % 3 === 0 ? 0 : 8,
+          age: 0, life: 0.45 + Math.random() * 0.30,
+          r: i % 3 === 0 ? 0.52 : 0.95, g: i % 3 === 0 ? 0.92 : 0.90, b: i % 3 === 0 ? 1.0 : 0.80,
+          alpha: 0.95, emissive: i % 3 === 0,
+        });
+      }
+      if (!isSpaceMap() && getActiveCityMap().isWater(fi.landX, fi.landY)) {
+        addRipple(fi.landX, fi.landY, 64);
+        addRipple(fi.landX, fi.landY, 34);
+        for (let i = 0; i < 16; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const spd = 55 + Math.random() * 115;
+          addParticle({
+            x: fi.landX + Math.cos(a) * 10, y: fi.landY + Math.sin(a) * 10, z: 2,
+            vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, vz: 90 + Math.random() * 110,
+            gravity: 280, size: 5 + Math.random() * 4, growRate: 8, sprite: 20,
+            age: 0, life: 0.45 + Math.random() * 0.25, r: 0.65, g: 0.92, b: 1.0, alpha: 0.9,
+          });
+        }
+      }
+      sfx.playMetalSlugExplosion(true);
+      sfx.playBeam(true);
+      triggerMegaBossComms(fi.boss, 'intro');
+    }
+    if (fi.t >= tEnd) {
+      state.targetZoom = fi.savedZoom;
+      state.freedomIntro = null;
+    }
+  }
 }
 
 // ======================== SIMULATION UPDATE ========================
 function update(dt) {
   state.time += dt;
   state.zoom = lerp(state.zoom, state.targetZoom, Math.min(1, dt * 8));
+  syncPixelFbo();
+
+  if (state.mode === 'playing' && state.freedomIntro && !state.paused && !state.gameOver && !state.dying) {
+    tickFreedomIntro(dt);
+    return;
+  }
 
   // Always decay screen shake cleanly (including during hitstop or post-death), and hard-zero on Pause / non-playing modes!
   if (state.mode !== 'playing' || (state.paused && !state.gameOver)) {
@@ -5445,7 +6319,8 @@ function update(dt) {
           const uMeta = PLAYABLE_UNITS[hItem.id];
           const hModelId = resolveDisplayModelId(hItem.id, w === 'special');
           const pmH = previewMotion(hModelId, MAP_CX, MAP_CY, ang);
-          if (w === 'special') pmH.firePoseSlot = 3;
+          if (w === 'w4') pmH.firePoseSlot = 4;
+          else if (w === 'special') pmH.firePoseSlot = 3;
           else if (w === 'melee' && uMeta?.builtin2) pmH.firePoseSlot = 2;
           else if (w === 'rifle') pmH.firePoseSlot = 1;
           const cp = heroModels[hModelId]?.inspection
@@ -5455,7 +6330,30 @@ function update(dt) {
           hangarVulcanStep = (hangarVulcanStep || 0) + 1;
           const [mx, my, mz] = mList[hangarVulcanStep % mList.length];
           const rigBc = heroModels[hItem.id]?.inspection?.beamColors?.[w === 'special' ? 'slot3' : 'slot1'];
-          if (w === 'rifle' && uMeta?.boomerangPrimary) {
+          if (w === 'w4' && uMeta?.builtin4) {
+            const b4 = uMeta.builtin4;
+            if (b4.weapon === 'asr' || b4.seedCannon) {
+              const origins = (b4.twin || mList.length >= 2)
+                ? (mList.length >= 2 ? [mList[0], mList[1]] : (() => {
+                    const px = -Math.sin(ang), py = Math.cos(ang);
+                    return [[mx - px * 8, my - py * 8, mz], [mx + px * 8, my + py * 8, mz]];
+                  })())
+                : [[mx, my, mz]];
+              for (const [ox, oy, oz] of origins) {
+                spawnHangarShot(ox, oy, oz, ang, 'beam', 1900, {
+                  seedCannon: true, maxDist: 255, holdDur: 0.30,
+                  width: b4.beamWidth || 2.4, length: 255,
+                  life: 255 / 1900 + 0.30,
+                  colOut: 'rgba(255,48,88,0.42)', colIn: '#ff2230',
+                });
+              }
+              sfx.playBeamMagnum();
+              hangarShotCd = 0.85;
+            } else {
+              didFire = false;
+              hangarShotCd = 0.5;
+            }
+          } else if (w === 'rifle' && uMeta?.boomerangPrimary) {
             const bm = uMeta.boomerangMesh || '1313';
             for (let bi = 0; bi < (uMeta.boomerangCount || 2); bi++) {
               const [ox, oy, oz] = mList[bi % mList.length];
@@ -5466,8 +6364,22 @@ function update(dt) {
             }
             sfx.playBeam(false);
             hangarShotCd = Math.max(0.75, uMeta.baseFireCd || 0.85);
+          } else if (w === 'rifle' && uMeta?.missilePrimary) {
+            const cnt = uMeta.missilePrimaryCount || 1;
+            const sdMesh = uMeta.missilePrimaryMesh || '1312';
+            const pm = pickSdProjectileMesh(hItem.id, 'slot1', sdMesh);
+            for (let k = 0; k < cnt; k++) {
+              const [ox, oy, oz] = mList[(hangarVulcanStep + k) % mList.length];
+              const fan = cnt > 1 ? ((k - (cnt - 1) * 0.5) * 0.22) : 0;
+              spawnHangarShot(ox, oy, oz, ang + fan, 'rocket', 300, {
+                life: 0.82, vz: 22 + k * 12, sdMesh, sdScale: pm.sdScale,
+              });
+            }
+            sfx.playMissileLaunch();
+            hangarShotCd = Math.max(0.45, uMeta.baseFireCd || 0.58);
           } else if (w === 'rifle' && uMeta?.beam) {
             const isSeed = !!uMeta.beam.seedCannon;
+            const isGreenC = !!uMeta.beam.greenCannon;
             const bc = uMeta.beam.color || rigBc || [1.0, 0.24, 0.65];
             const rgb255 = `${Math.round(bc[0] * 255)},${Math.round(bc[1] * 255)},${Math.round(bc[2] * 255)}`;
             const origins = (uMeta.twinPrimary && mList.length >= 2) ? [mList[0], mList[1]] : [[mx, my, mz]];
@@ -5483,6 +6395,17 @@ function update(dt) {
                   colOut: `rgba(${rgb255},0.42)`,
                   colIn: `rgb(${rgb255})`,
                 });
+              } else if (isGreenC) {
+                spawnHangarShot(ox, oy, oz, ang, 'beam', 1850, {
+                  maxDist: 250, holdDur: uMeta.beam.holdDur ?? 0.26,
+                  length: 250,
+                  width: uMeta.beam.width || 1.72,
+                  life: 250 / 1850 + (uMeta.beam.holdDur ?? 0.26),
+                  isZeonBeam: true,
+                  greenCannon: true,
+                  colOut: 'rgba(42,255,128,0.44)',
+                  colIn: '#38ff84',
+                });
               } else {
                 const isSpray = !!uMeta.beam.spray;
                 spawnHangarShot(ox, oy, oz, ang, 'beam', isSpray ? 580 : 680, {
@@ -5496,9 +6419,9 @@ function update(dt) {
                 });
               }
             }
-            if (isSeed) sfx.playBeamMagnum();
+            if (isSeed || isGreenC) sfx.playBeamMagnum();
             else sfx.playBeam(true);
-            hangarShotCd = Math.max(isSeed ? 0.78 : 0.28, uMeta.baseFireCd || 0.56);
+            hangarShotCd = Math.max((isSeed || isGreenC) ? 0.78 : 0.28, uMeta.baseFireCd || 0.56);
           } else if (w === 'rifle' && uMeta?.railgunPrimary) {
             const pm = pickSdProjectileMesh(hItem.id, 'slot1', '2096');
             const origins = (uMeta.twinPrimary && mList.length >= 2) ? [mList[0], mList[1]] : [[mx, my, mz]];
@@ -5544,6 +6467,15 @@ function update(dt) {
               spawnHangarShot(mx, my, mz, ang, 'rocket', 310, { life: 0.78, sdMesh: pm.sdMesh, sdScale: pm.sdScale });
               sfx.playMissileLaunch();
               hangarShotCd = 0.68;
+            } else if (b2.weapon === 'shotgun') {
+              const pCnt = b2.count || 9;
+              const pLife = 0.34 * (b2.rangeMult || 1.5);
+              for (let pi = 0; pi < pCnt; pi++) {
+                const spread = (pi - (pCnt - 1) * 0.5) * 0.055;
+                spawnHangarShot(mx, my, mz, ang + spread, 'bullet', 480, { life: pLife });
+              }
+              sfx.playShotgun();
+              hangarShotCd = 0.72;
             } else if (b2.seedCannon) {
               spawnHangarShot(mx, my, mz, ang, 'beam', 1900, {
                 seedCannon: true, maxDist: 255, holdDur: 0.30,
@@ -5640,6 +6572,19 @@ function update(dt) {
               }
               sfx.playBeamMagnum();
               hangarShotCd = 0.80;
+            } else if (bw === 'salvo5') {
+              const cnt = uMeta.builtin3.count || 5;
+              for (let si = 0; si < cnt; si++) {
+                const [ox, oy, oz] = mList[si % mList.length];
+                const fan = (si - (cnt - 1) * 0.5) * 0.06;
+                spawnHangarShot(ox, oy, oz, ang + fan, 'beam', 620, {
+                  length: 42, width: 1.15, life: 0.36,
+                  isZeonBeam: true, seedCannon: false,
+                  colOut: 'rgba(42,255,128,0.44)', colIn: '#38ff84',
+                });
+              }
+              sfx.playBeam(false);
+              hangarShotCd = 0.72;
             } else if (bw === 'whip' || bw === 'rush' || bw === 'funnel') {
               didFire = false;
               hangarShotCd = 0.5;
@@ -5731,7 +6676,7 @@ function update(dt) {
     // Live Hangar DRAGOON Funnel Showcase (O16022 Providence): scatter, fire weak green spray beams, then recall!
     if (hangarFunnels.length > 0) {
       const tDemoF = Math.max(0, state.time - state.hangarAttackStart);
-      const recalling = tDemoF >= 2.9 || state.hangarAttackTimer <= 0.85 || state.hangarWeapon !== 'special';
+      const recalling = tDemoF >= 2.9 || state.hangarAttackTimer <= 0.85 || (state.hangarWeapon !== 'special' && state.hangarWeapon !== 'w4');
       for (let i = hangarFunnels.length - 1; i >= 0; i--) {
         const f = hangarFunnels[i];
         f.age += dt;
@@ -5765,8 +6710,54 @@ function update(dt) {
           swapRemoveAt(hangarFunnels, i);
         }
       }
-      if (state.hangarAttackTimer <= 0 && hangarFunnels.length > 0 && state.hangarWeapon !== 'special') {
+      if (state.hangarAttackTimer <= 0 && hangarFunnels.length > 0 && state.hangarWeapon !== 'special' && state.hangarWeapon !== 'w4') {
         hangarFunnels = [];
+      }
+    }
+    // Live Hangar Fatum-00 Showcase (O15071 Justice): launch forward, roam firing twin green sprays, then return!
+    if (hangarFatum) {
+      const ff = hangarFatum;
+      ff.age += dt;
+      if (ff.age < 0.30) {
+        const u = clamp(ff.age / 0.30, 0, 1);
+        ff.x = lerp(ff.startX, ff.endX, 1 - (1 - u) * (1 - u));
+        ff.y = lerp(ff.startY, ff.endY, 1 - (1 - u) * (1 - u));
+      } else if (ff.age < 3.6 && state.hangarWeapon === 'w4') {
+        ff.retargetCd -= dt;
+        if (ff.retargetCd <= 0) {
+          ff.retargetCd = 1.0;
+          const ra = Math.random() * Math.PI * 2;
+          ff.goalX = MAP_CX + Math.cos(ra) * (58 + Math.random() * 28);
+          ff.goalY = MAP_CY + Math.sin(ra) * (58 + Math.random() * 28);
+          ff.goalZ = 22 + Math.random() * 14;
+        }
+        ff.x = lerp(ff.x, ff.goalX, Math.min(1, dt * 4.2));
+        ff.y = lerp(ff.y, ff.goalY, Math.min(1, dt * 4.2));
+        ff.z = lerp(ff.z, ff.goalZ, Math.min(1, dt * 4.2));
+        const aimOut = Math.atan2(ff.y - MAP_CY, ff.x - MAP_CX);
+        ff.yaw = lerpAngle(ff.yaw, aimOut, Math.min(1, dt * 8));
+        ff.fireCd -= dt;
+        if (ff.fireCd <= 0) {
+          ff.fireCd = 0.52;
+          const px = -Math.sin(ff.yaw) * 6, py = Math.cos(ff.yaw) * 6;
+          for (const sg of [-1, 1]) {
+            hangarShots.push({
+              kind: 'beam', x: ff.x + px * sg, y: ff.y + py * sg, z: ff.z, ox: ff.x + px * sg, oy: ff.y + py * sg, oz: ff.z,
+              vx: Math.cos(ff.yaw) * 580, vy: Math.sin(ff.yaw) * 580, vz: -14,
+              sdMesh: null, sdScale: 1.0, turnRate: 0, maxDist: 0, holdDur: 0, stopped: false,
+              age: 0, life: 0.28, size: 0, length: 34, width: 1.05,
+              isZeonBeam: true, seedCannon: false, greenCannon: false, homingBeam: false, beamPts: null, seedPhase: 0,
+              colOut: 'rgba(42,255,128,0.44)', colIn: '#38ff84',
+            });
+          }
+          sfx.playBeam(true);
+        }
+      } else {
+        ff.x = lerp(ff.x, MAP_CX, Math.min(1, dt * 6.5));
+        ff.y = lerp(ff.y, MAP_CY, Math.min(1, dt * 6.5));
+        ff.z = lerp(ff.z, 20, Math.min(1, dt * 6.5));
+        ff.yaw = Math.atan2(MAP_CY - ff.y, MAP_CX - ff.x);
+        if (Math.hypot(ff.x - MAP_CX, ff.y - MAP_CY) < 12 || ff.age > 4.6) hangarFatum = null;
       }
     }
     // Frame the 3D MS or Giant Warship dead-center inside the narrower LEFT ~37.5% blueprint viewport at ANY zoom/aspect!
@@ -6038,15 +7029,19 @@ function update(dt) {
       sfx.playHitClank();
     }
   }
+  const rushStartX = mech.x;
+  const rushStartY = mech.y;
+  const wasRushing = mech.rushTimer > 0;
+  const rushB3 = wasRushing ? getActiveUnit().builtin3 : null;
   if (mech.rushTimer > 0) {
-    const b3R = getActiveUnit().builtin3;
-    const rSpd = b3R?.speed || 480;
+    const rSpd = rushB3?.speed || 480;
     mech.rushTimer = Math.max(0, mech.rushTimer - dt);
     mech.vx = mech.rushDirX * rSpd;
     mech.vy = mech.rushDirY * rSpd;
     mech.aimYaw = mech.legYaw = Math.atan2(mech.rushDirY, mech.rushDirX);
     mech.dashBlend = 1.0;
-    // Soft subtle white mist streaks
+    // Subtle rush particles (emerald green for Stargazer Voiture Lumiere, soft white mist for BuCUE/LaGOWE)
+    const isStargazerRush = rushB3?.rushStyle === 'stargazer';
     const side = (Math.random() - 0.5) * 16;
     const px = -mech.rushDirY, py = mech.rushDirX;
     addParticle({
@@ -6057,23 +7052,12 @@ function update(dt) {
       vy: -mech.rushDirY * (95 + Math.random() * 60),
       vz: (Math.random() - 0.5) * 12,
       size: 7.0 + Math.random() * 4.5, sprite: 18, rot: mech.aimYaw,
-      age: 0, life: 0.16, r: 0.92, g: 0.97, b: 1.0, alpha: 0.42, emissive: true,
+      age: 0, life: 0.16,
+      r: isStargazerRush ? 0.24 : 0.92,
+      g: isStargazerRush ? 1.0 : 0.97,
+      b: isStargazerRush ? 0.54 : 1.0,
+      alpha: isStargazerRush ? 0.72 : 0.42, emissive: true,
     });
-    mech.rushTickTimer = (mech.rushTickTimer || 0) - dt;
-    if (mech.rushTickTimer <= 0) {
-      mech.rushTickTimer = 0.055;
-      const rDmg = Math.round((b3R?.dmg || 95) * mech.specialDmgMult);
-      for (let j = 0; j < destructibles.length; j++) {
-        const t = destructibles[j];
-        if (!t.isEnemy || t.hp <= 0) continue;
-        const rr = (t.radius || 14) + 32;
-        if ((t.x - mech.x) ** 2 + (t.y - mech.y) ** 2 <= rr * rr) {
-          damageTarget(t, rDmg, t.x, t.y, (t.z || 0) + 14, 160, mech.aimYaw, 'heavy');
-          if (t.hp > 0) applyHitstun(t, false, MELEE_HITSTUN_DUR * 0.7);
-          addFlashLight(t.x, t.y, (t.z || 0) + 16, 1.0, 1.0, 1.0, 68, 2.0, 0.09);
-        }
-      }
-    }
   }
   mech.axeCooldown = Math.max(0, mech.axeCooldown - dt);
   mech.meleeDashCooldown = Math.max(0, mech.meleeDashCooldown - dt);
@@ -6098,7 +7082,131 @@ function update(dt) {
   mech.shoot1AnimTimer = Math.max(0, (mech.shoot1AnimTimer || 0) - dt);
   mech.shoot2AnimTimer = Math.max(0, (mech.shoot2AnimTimer || 0) - dt);
   mech.shoot3AnimTimer = Math.max(0, (mech.shoot3AnimTimer || 0) - dt);
+  mech.shoot4AnimTimer = Math.max(0, (mech.shoot4AnimTimer || 0) - dt);
   mech.w2Cooldown = Math.max(0, (mech.w2Cooldown || 0) - dt);
+  if (mech.w4ReloadTimer > 0) {
+    mech.w4ReloadTimer -= dt;
+    if (mech.w4ReloadTimer <= 0) {
+      const b4 = getActiveUnit().builtin4;
+      mech.w4ReloadTimer = 0;
+      if (b4) { mech.w4Ammo = mech.w4MaxAmmo = b4.ammo; }
+      sfx.playHitClank();
+    }
+  }
+  if (!activeFatum) {
+    mech.fatumCooldown = Math.max(0, (mech.fatumCooldown || 0) - dt);
+  }
+  if (activeFatum) {
+    const f = activeFatum;
+    if (f.phase === 'launch') {
+      const prevX = f.x, prevY = f.y;
+      f.launchT += dt;
+      const u = clamp(f.launchT / Math.max(0.05, f.launchDur), 0, 1);
+      const ease = 1 - Math.pow(1 - u, 2.2);
+      f.x = lerp(f.startX, f.endX, ease);
+      f.y = lerp(f.startY, f.endY, ease);
+      f.z = lerp(mech.z + 18, Math.max(22, mech.z + 24), ease);
+      addParticle({
+        x: f.x, y: f.y, z: f.z - 2,
+        vx: -Math.cos(f.yaw) * 90, vy: -Math.sin(f.yaw) * 90, vz: 0,
+        size: 10, growRate: 14, sprite: 18, rot: f.yaw,
+        age: 0, life: 0.16, r: 0.96, g: 0.96, b: 1.0, alpha: 0.45, emissive: true,
+      });
+      const sx = f.x - prevX, sy = f.y - prevY;
+      const segLen2 = sx * sx + sy * sy;
+      for (let j = 0; j < destructibles.length; j++) {
+        const t = destructibles[j];
+        if (!t.isEnemy || t.hp <= 0 || f.hitSet.has(t.id)) continue;
+        const proj = segLen2 > 1e-4 ? clamp(((t.x - prevX) * sx + (t.y - prevY) * sy) / segLen2, 0, 1) : 0;
+        const cx = prevX + sx * proj, cy = prevY + sy * proj;
+        const dist = Math.hypot(t.x - cx, t.y - cy);
+        if (dist <= (t.radius || 14) + 26) {
+          f.hitSet.add(t.id);
+          const dmg = Math.round((f.b4?.rushDmg || 220) * mech.specialDmgMult);
+          damageDestructible(t, dmg, t.x, t.y, t.z + 14, f.yaw, 240, 'heavy');
+        }
+      }
+      if (u >= 1) {
+        f.phase = 'active';
+        addWindShockwave(f.x, f.y, 92, 1.35, 220);
+      }
+    } else if (f.phase === 'active') {
+      mech.fatumActiveTimer = Math.max(0, mech.fatumActiveTimer - dt);
+      f.retargetTimer -= dt;
+      if (f.retargetTimer <= 0) {
+        f.retargetTimer = 1.15 + Math.random() * 0.95;
+        const ra = Math.random() * Math.PI * 2;
+        const rd = 90 + Math.random() * 95;
+        f.goalX = clamp(mech.x + Math.cos(ra) * rd, 205, WORLD_W - 205);
+        f.goalY = clamp(mech.y + Math.sin(ra) * rd, 205, WORLD_H - 205);
+        f.goalZ = 22 + Math.random() * 18;
+      }
+      const dx = f.goalX - f.x, dy = f.goalY - f.y, dz = f.goalZ - f.z;
+      const dGoal = Math.hypot(dx, dy) || 1;
+      const desSpd = Math.min(250, dGoal * 2.8);
+      f.x = clamp(f.x + (dx / dGoal) * desSpd * dt, 190, WORLD_W - 190);
+      f.y = clamp(f.y + (dy / dGoal) * desSpd * dt, 190, WORLD_H - 190);
+      f.z = lerp(f.z, f.goalZ, Math.min(1, dt * 4.5));
+
+      let bestTgt = null, bestD2 = 520 * 520;
+      for (let j = 0; j < destructibles.length; j++) {
+        const t = destructibles[j];
+        if ((!t.isEnemy && !(t.isWarship && !t.isFriendly)) || t.hp <= 0) continue;
+        const d2 = (t.x - f.x) ** 2 + (t.y - f.y) ** 2;
+        if (d2 < bestD2) { bestD2 = d2; bestTgt = t; }
+      }
+      if (bestTgt) {
+        const txT = bestTgt.x, tyT = bestTgt.y, tzT = (bestTgt.z || 0) + (bestTgt.height || 24) * 0.48;
+        const aimF = Math.atan2(tyT - f.y, txT - f.x);
+        f.yaw = lerpAngle(f.yaw, aimF, Math.min(1, dt * 11));
+        f.fireCd -= dt;
+        if (f.fireCd <= 0) {
+          f.fireCd = 0.48;
+          const bSpd = 1180;
+          const dXY = Math.max(12, Math.hypot(txT - f.x, tyT - f.y));
+          const vzF = clamp((tzT - f.z) / Math.max(0.03, dXY / bSpd), -220, 220);
+          const px = -Math.sin(aimF) * 6, py = Math.cos(aimF) * 6;
+          for (const sg of [-1, 1]) {
+            projectiles.push({
+              type: 'bullet',
+              beam: { length: 34, range: 430, speed: bSpd, width: 1.05, color: f.b4?.beamColor || [0.24, 1.0, 0.50], spray: true },
+              friendly: true, dmgKind: 'heavy',
+              x: f.x + px * sg, y: f.y + py * sg, z: f.z,
+              vx: Math.cos(aimF) * bSpd, vy: Math.sin(aimF) * bSpd, vz: vzF,
+              damage: Math.round((f.b4?.dmg || 44) * mech.specialDmgMult),
+              age: 0, life: (430 + 34) / bSpd, lit: true,
+            });
+          }
+          addFlashLight(f.x, f.y, f.z, 0.24, 1.0, 0.50, 44, 1.3, 0.06);
+          if (funnelSfxCd <= 0) {
+            funnelSfxCd = 0.14;
+            sfx.playBeam(true);
+          }
+        }
+      } else {
+        f.fireCd = Math.max(0, f.fireCd - dt * 0.5);
+        f.yaw = lerpAngle(f.yaw, Math.atan2(dy, dx), Math.min(1, dt * 6));
+      }
+      if (mech.fatumActiveTimer <= 0) {
+        f.phase = 'recall';
+        f.recallAge = 0;
+      }
+    } else {
+      f.recallAge = (f.recallAge || 0) + dt;
+      const rx = mech.x - f.x, ry = mech.y - f.y, rz = (mech.z + 18) - f.z;
+      const rDist = Math.hypot(rx, ry, rz) || 1;
+      const rSpd = 460;
+      f.x += (rx / rDist) * Math.min(rDist, rSpd * dt);
+      f.y += (ry / rDist) * Math.min(rDist, rSpd * dt);
+      f.z += (rz / rDist) * Math.min(rDist, rSpd * dt);
+      f.yaw = Math.atan2(ry, rx);
+      if (rDist < 16 || f.recallAge > 1.1) {
+        activeFatum = null;
+        mech.fatumCooldown = mech.fatumMaxCd;
+        sfx.playHitClank();
+      }
+    }
+  }
 
   if (mech.reloadTimer > 0) {
     mech.reloadTimer -= dt;
@@ -6142,15 +7250,26 @@ function update(dt) {
   if (ilen > 1) { ix /= ilen; iy /= ilen; }
 
   const inSpace = isSpaceMap();
-  const moveSpeed = (inSpace ? 152 : (mech.grounded ? 122 : 158)) * mech.speedMult;
+  const inStageWater = !inSpace && getActiveMap().hasWaterSlow && isInStageWater(mech.x, mech.y) && mech.z <= 3;
+  const waterSlowMult = inStageWater ? 0.56 : 1.0;
+  const moveSpeed = (inSpace ? 152 : (mech.grounded ? 122 * waterSlowMult : 158)) * mech.speedMult;
+  if (inStageWater && Math.hypot(mech.vx, mech.vy) > 15 && Math.random() < 0.42) {
+    addRipple(mech.x, mech.y, 26);
+    addParticle({
+      x: mech.x + (Math.random() - 0.5) * 14, y: mech.y + (Math.random() - 0.5) * 14, z: 1.5,
+      vx: -mech.vx * 0.15 + (Math.random() - 0.5) * 20, vy: -mech.vy * 0.15 + (Math.random() - 0.5) * 20,
+      vz: 24 + Math.random() * 18, gravity: 110, size: 7, sprite: 28, animStart: 28, animFrames: 4,
+      age: 0, life: 0.26, r: 0.85, g: 0.96, b: 1.0, alpha: 0.84,
+    });
+  }
   const isBraking = ilen === 0;
   const accel = (mech.qbTimer > 0 || mech.axeSwingTime > 0)
     ? 140
     : (inSpace ? (isBraking ? 155 : 460) : (mech.grounded ? (isBraking ? 560 : 420) : 450));
-  if (mech.qbTimer <= 0 && mech.axeSwingTime <= 0) {
+  if (mech.qbTimer <= 0 && mech.axeSwingTime <= 0 && !wasRushing) {
     mech.vx += clamp(ix * moveSpeed - mech.vx, -accel * dt, accel * dt);
     mech.vy += clamp(iy * moveSpeed - mech.vy, -accel * dt, accel * dt);
-  } else if (mech.meleeDashTimer <= 0) {
+  } else if (mech.meleeDashTimer <= 0 && !wasRushing) {
     mech.vx *= Math.pow(inSpace ? 0.36 : 0.24, dt);
     mech.vy *= Math.pow(inSpace ? 0.36 : 0.24, dt);
   }
@@ -6180,11 +7299,12 @@ function update(dt) {
     mech.z = clamp(mech.z + mech.vz * dt, 6, MAX_HOVER_ALTITUDE);
     mech.grounded = false;
   } else {
+    const maxHoverZ = MAX_HOVER_ALTITUDE;
     if (wantsHover) {
       mech.boost = Math.max(0, mech.boost - 36 * dt);
       mech.boostRegenDelay = 0.45;
       if (mech.boost <= 0.5) { mech.overheated = true; mech.boostRegenDelay = 1.05; }
-      const headroom = MAX_HOVER_ALTITUDE - mech.z;
+      const headroom = maxHoverZ - mech.z;
       mech.vz = headroom > 8 ? Math.min(120, mech.vz + 460 * dt) : lerp(mech.vz, clamp(headroom * 5.0, -30, 35), Math.min(1, dt * 12));
       mech.grounded = false;
     } else {
@@ -6198,20 +7318,118 @@ function update(dt) {
       if (mech.overheated && mech.boost >= mech.maxBoost * 0.32) mech.overheated = false;
     }
 
-    mech.x = clamp(mech.x + mech.vx * dt, 180, WORLD_W - 180);
-    mech.y = clamp(mech.y + mech.vy * dt, 180, WORLD_H - 180);
+    const _pbM = getActivePlayableBounds();
+    mech.x = clamp(mech.x + mech.vx * dt, _pbM.minX, _pbM.maxX);
+    mech.y = clamp(mech.y + mech.vy * dt, _pbM.minY, _pbM.maxY);
     resolveBuildingCollisions(mech, 12);
 
     const floorZ = getFloorHeightAt(mech.x, mech.y, mech.z);
+    const prevMechZ = mech.z;
     mech.z += mech.vz * dt;
-    if (mech.z > MAX_HOVER_ALTITUDE) { mech.z = MAX_HOVER_ALTITUDE; if (mech.vz > 0) mech.vz = 0; }
-    if (mech.z <= floorZ) {
+    if (mech.z > maxHoverZ) { mech.z = maxHoverZ; if (mech.vz > 0) mech.vz = 0; }
+    // Smooth shore climb-out when stepping from deep water onto dry dock/beach
+    if (getActiveMap().hasWaterSlow && prevMechZ < -1 && floorZ >= 0 && mech.vz <= 10 && !wantsHover) {
+      mech.z = Math.min(floorZ, prevMechZ + 110 * dt);
+      mech.vz = 0;
+      mech.grounded = mech.z >= floorZ - 0.5;
+    } else if (mech.z <= floorZ) {
       if (!mech.grounded && mech.vz < -50) {
         mech.landingSquat = clamp(-mech.vz / 165, 0.45, 1.0);
         triggerMsFootstep(mech, true, 0, true);
       }
       mech.z = floorZ; mech.vz = 0; mech.grounded = true;
     } else if (mech.z > floorZ + 1.5) mech.grounded = false;
+    if (getActiveMap().hasWaterSlow && isInStageWater(mech.x, mech.y)) {
+      if (prevMechZ > -1 && mech.z <= -1) {
+        // Big plunge splash dropping into Onogoro ocean!
+        sfx.playFootstep(true, true);
+        addRipple(mech.x, mech.y, 48);
+        addRipple(mech.x, mech.y, 30);
+        for (let k = 0; k < 14; k++) {
+          const a = (k / 14) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+          const sp = 28 + Math.random() * 52;
+          addParticle({
+            x: mech.x + Math.cos(a) * 8, y: mech.y + Math.sin(a) * 8, z: 1.5,
+            vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: 52 + Math.random() * 44,
+            gravity: 165, size: 9 + Math.random() * 4, sprite: 28, animStart: 28, animFrames: 4,
+            age: 0, life: 0.42 + Math.random() * 0.16, r: 0.86, g: 0.96, b: 1.0, alpha: 0.92,
+          });
+        }
+      } else if (prevMechZ <= 0 && mech.z > 0) {
+        // Surface break-out splash boosting out of ocean!
+        addRipple(mech.x, mech.y, 34);
+        for (let k = 0; k < 6; k++) {
+          const a = Math.random() * Math.PI * 2;
+          addParticle({
+            x: mech.x + Math.cos(a) * 8, y: mech.y + Math.sin(a) * 8, z: 1.5,
+            vx: Math.cos(a) * 24, vy: Math.sin(a) * 24, vz: 28 + Math.random() * 20,
+            gravity: 150, size: 7, sprite: 28, animStart: 28, animFrames: 4,
+            age: 0, life: 0.28, r: 0.82, g: 0.95, b: 1.0, alpha: 0.80,
+          });
+        }
+      }
+    }
+  }
+
+  if (wasRushing) {
+    if (!mech.rushHitSet) mech.rushHitSet = new Set();
+    const isStargazerRush = rushB3?.rushStyle === 'stargazer';
+    const halfW = rushB3?.hitRadius || (isStargazerRush ? 52 : 42);
+    const endX = mech.x + mech.rushDirX * 24;
+    const endY = mech.y + mech.rushDirY * 24;
+    const segX = endX - rushStartX;
+    const segY = endY - rushStartY;
+    const segLen2 = segX * segX + segY * segY;
+    const rDmg = Math.round((rushB3?.dmg || 320) * mech.specialDmgMult);
+    let rushLanded = false;
+    for (let j = 0; j < destructibles.length; j++) {
+      const t = destructibles[j];
+      if (t.hp <= 0 || t.isFriendly || mech.rushHitSet.has(t)) continue;
+      if (Math.abs(((t.z || 0) + (t.height || 24) * 0.45) - (mech.z + 14)) > 56) continue;
+      const u = segLen2 > 1e-3
+        ? clamp(((t.x - rushStartX) * segX + (t.y - rushStartY) * segY) / segLen2, 0, 1)
+        : 0;
+      const cx = rushStartX + segX * u;
+      const cy = rushStartY + segY * u;
+      const rr = (t.radius || 14) + halfW;
+      if ((t.x - cx) ** 2 + (t.y - cy) ** 2 <= rr * rr) {
+        mech.rushHitSet.add(t);
+        if (t.isEnemy) {
+          t.armorBreakTimer = Math.max(t.armorBreakTimer || 0, 4.0);
+        }
+        damageTarget(t, rDmg, cx, cy, (t.z || 0) + 16, 185, mech.aimYaw, 'heavy');
+        if (t.isEnemy && t.hp > 0) applyMeleeHitstun(t, false);
+        addFloatingText(
+          t.x, t.y, (t.z || 0) + 34, `${rDmg}`,
+          isStargazerRush ? '#52ff9e' : '#ffe07d', 1.08, 0.58
+        );
+        addParticle({
+          x: cx, y: cy, z: (t.z || 0) + 16, vx: 0, vy: 0, vz: 8,
+          size: 16, growRate: 95, sprite: 20, age: 0, life: 0.18,
+          r: isStargazerRush ? 0.28 : 1.0,
+          g: isStargazerRush ? 1.0 : 0.94,
+          b: isStargazerRush ? 0.58 : 0.85,
+          alpha: 0.92, emissive: true,
+        });
+        addFlashLight(
+          cx, cy, (t.z || 0) + 18,
+          isStargazerRush ? 0.30 : 1.0,
+          isStargazerRush ? 1.0 : 0.95,
+          isStargazerRush ? 0.62 : 0.90,
+          85, 2.4, 0.11
+        );
+        rushLanded = true;
+      }
+    }
+    if (rushLanded) {
+      state.shake = Math.min(10, state.shake + 4.2);
+      state.hitstop = Math.max(state.hitstop, 0.022);
+    }
+    if (mech.rushTimer <= 0) {
+      mech.vx *= 0.35;
+      mech.vy *= 0.35;
+      mech.rushHitSet = null;
+    }
   }
 
   // Update A Baoa Qu Drifting Asteroids, Opposing 2x Battle Fleets (15s/30s Respawn), White Base Boss Event & Cross-Fire Mega-Particle Beams!
@@ -6769,7 +7987,7 @@ function update(dt) {
   }
   if (mech.grounded && mech.qbTimer > 0 && mech.stepRippleTimer <= 0) {
     mech.stepRippleTimer = 0.08;
-    if (mech.z < 1 && cityMap.isWater(mech.x, mech.y)) addRipple(mech.x, mech.y, 38);
+    if (mech.z < 1 && getActiveCityMap().isWater(mech.x, mech.y)) addRipple(mech.x, mech.y, 38);
   }
 
   // Enemy AI (GM, Zaku, Boss RX-79[G], Boss Gouf Custom, Type-61, Magella Attack!)
@@ -6792,6 +8010,18 @@ function update(dt) {
         });
       }
     }
+    if (t.type === 'charred_ms') {
+      t.smokeCd = (t.smokeCd || 0) - dt;
+      if (t.smokeCd <= 0) {
+        t.smokeCd = 0.35 + Math.random() * 0.25;
+        addParticle({
+          x: t.x + (Math.random() - 0.5) * 12, y: t.y + (Math.random() - 0.5) * 12, z: t.z + 10,
+          vx: 10 + (Math.random() - 0.5) * 6, vy: 4 + (Math.random() - 0.5) * 5, vz: 20 + Math.random() * 10,
+          size: 9, growRate: 9, sprite: 8, animStart: 8, animFrames: 8,
+          age: 0, life: 0.85, r: 0.22, g: 0.20, b: 0.20, alpha: 0.62,
+        });
+      }
+    }
     if (!t.isEnemy) continue;
     tickStaggerAndStatus(t, dt);
     if ((t.whipTime || 0) > 0) t.whipTime = Math.max(0, t.whipTime - dt);
@@ -6801,8 +8031,9 @@ function update(dt) {
       t.vy = (t.vy || 0) * Math.pow(0.06, dt);
       if (!t.perched) {
         const slowMult = (t.slowTimer || 0) > 0 ? (1 - (t.slowPct || 0.25)) : 1.0;
-        t.x = clamp(t.x + t.vx * dt * slowMult, 185, WORLD_W - 185);
-        t.y = clamp(t.y + t.vy * dt * slowMult, 185, WORLD_H - 185);
+        const _pbE1 = getActivePlayableBounds();
+        t.x = clamp(t.x + t.vx * dt * slowMult, _pbE1.minX + 5, _pbE1.maxX - 5);
+        t.y = clamp(t.y + t.vy * dt * slowMult, _pbE1.minY + 5, _pbE1.maxY - 5);
         resolveBuildingCollisions(t, t.isMs ? 14 : 12);
       }
       t.footImpact = Math.max(0, (t.footImpact || 0) - dt * 5.2);
@@ -6810,14 +8041,27 @@ function update(dt) {
       continue;
     }
 
-    // E.F.S.F. Space Event: Enemies prioritize attacking Allied White Base unless intercepted at close range by Player!
+    // 3-Way Faction Mutual Combat & Player-Proximity Priority:
+    // Keep action centered on the player across the expanded 1536x1536 map so enemies don't stall in corners!
     const distMech = Math.hypot(mech.x - t.x, mech.y - t.y) || 1;
-    const focusWB = (whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && !whiteBaseEvent.retreating && whiteBaseEvent.x > 140 && whiteBaseEvent.x < WORLD_W - 140 && distMech > 175);
-    const tgtX = focusWB ? whiteBaseEvent.x : mech.x;
-    const tgtY = focusWB ? whiteBaseEvent.y : mech.y;
-    const tgtVx = focusWB ? (whiteBaseEvent.dirX * whiteBaseEvent.cruiseSpd) : mech.vx;
-    const tgtVy = focusWB ? 0 : mech.vy;
-    t.targetZ = focusWB ? (whiteBaseEvent.z + 10) : mech.z;
+    let rivalTarget = null;
+    const canFightRival = t.enemyFaction && (t.isIntruder ? distMech > 380 : (distMech > 340 && (t.isBoss || (t.id % 2 === 1))));
+    if (canFightRival) {
+      let bestRivalD = t.isIntruder ? Math.min(200, distMech * 0.50) : Math.min(240, distMech * 0.58);
+      for (let ri = 0; ri < destructibles.length; ri++) {
+        const other = destructibles[ri];
+        if (!other.isEnemy || other.hp <= 0 || other === t || !other.enemyFaction || other.enemyFaction === t.enemyFaction) continue;
+        const rd = Math.hypot(other.x - t.x, other.y - t.y);
+        if (rd < bestRivalD) { bestRivalD = rd; rivalTarget = other; }
+      }
+    }
+    t.currentTarget = rivalTarget;
+    const focusWB = !rivalTarget && (whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && !whiteBaseEvent.retreating && whiteBaseEvent.x > 140 && whiteBaseEvent.x < WORLD_W - 140 && distMech > 175);
+    const tgtX = rivalTarget ? rivalTarget.x : (focusWB ? whiteBaseEvent.x : mech.x);
+    const tgtY = rivalTarget ? rivalTarget.y : (focusWB ? whiteBaseEvent.y : mech.y);
+    const tgtVx = rivalTarget ? (rivalTarget.vx || 0) : (focusWB ? (whiteBaseEvent.dirX * whiteBaseEvent.cruiseSpd) : mech.vx);
+    const tgtVy = rivalTarget ? (rivalTarget.vy || 0) : (focusWB ? 0 : mech.vy);
+    t.targetZ = rivalTarget ? (rivalTarget.z || 0) : (focusWB ? (whiteBaseEvent.z + 10) : mech.z);
     const dxP = tgtX - t.x, dyP = tgtY - t.y;
     const distP = Math.hypot(dxP, dyP) || 1;
     const angToPlayer = Math.atan2(dyP, dxP);
@@ -6871,9 +8115,21 @@ function update(dt) {
         }
 
         const slowMult = (t.slowTimer || 0) > 0 ? (1 - (t.slowPct || 0.25)) : 1.0;
-        t.x = clamp(t.x + t.vx * dt * slowMult, 185, WORLD_W - 185);
-        t.y = clamp(t.y + t.vy * dt * slowMult, 185, WORLD_H - 185);
+        const eUnitCode = t.type?.replace(/^boss_/, '');
+        const eInWater = !isSpaceMap() && getActiveMap().hasWaterSlow && (t.z || 0) <= 2 && isInStageWater(t.x, t.y);
+        const eWaterMult = (eInWater && eUnitCode !== 'O16021') ? 0.65 : 1.0;
+        if (eInWater && Math.hypot(t.vx || 0, t.vy || 0) > 12 && Math.random() < 0.14) {
+          addRipple(t.x, t.y, 20);
+        }
+        const _pbE1 = getActivePlayableBounds();
+        t.x = clamp(t.x + t.vx * dt * slowMult * eWaterMult, _pbE1.minX + 5, _pbE1.maxX - 5);
+        t.y = clamp(t.y + t.vy * dt * slowMult * eWaterMult, _pbE1.minY + 5, _pbE1.maxY - 5);
         resolveBuildingCollisions(t, 14);
+        if (!isSpaceMap()) {
+          const eFloor = getFloorHeightAt(t.x, t.y, t.z || 0);
+          if (eFloor > (t.z || 0)) t.z = lerp(t.z || 0, eFloor, Math.min(1, dt * 10));
+          else if ((t.z || 0) > eFloor) t.z = Math.max(eFloor, (t.z || 0) - 180 * dt);
+        }
         const spd = Math.hypot(t.vx, t.vy);
         t.footImpact = Math.max(0, (t.footImpact || 0) - dt * 5.2);
         if (spd > 8) {
@@ -6915,8 +8171,12 @@ function update(dt) {
           addWindShockwave(fx, fy, 92, 1.5, 250);
           sfx.playPlasmaBlade();
           if (distP < 92) {
-            damagePlayer([12,14,16][t.slashStep], mech.x, mech.y, mech.z + 18);
-            applyMeleeHitstun(mech, true);
+            if (t.currentTarget && t.currentTarget.hp > 0) {
+              damageTarget(t.currentTarget, [22, 26, 30][t.slashStep], t.currentTarget.x, t.currentTarget.y, (t.currentTarget.z || 0) + 18, 95, t.aimYaw, 'melee');
+            } else {
+              damagePlayer([12,14,16][t.slashStep], mech.x, mech.y, mech.z + 18);
+              applyMeleeHitstun(mech, true);
+            }
           }
         }
         if (!t.slashTime && t.slashStep < 2) {
@@ -6926,293 +8186,265 @@ function update(dt) {
         }
       }
 
+      const eMeta = PLAYABLE_UNITS[t.type?.replace(/^boss_/, '')];
       t.fireCd -= dt;
-      if (t.fireCd <= 0 && distP < 410 && !(t.slashTime > 0)) {
-        if (t.type === 'boss_ref_rx78' || t.type === 'boss_guncannon') {
-          t.fireCd = (t.type === 'boss_ref_rx78' ? 1.35 : 1.55) + Math.random() * 0.55;
-          t.burstLeft = 1;
-        } else if (t.type === 'boss_dom') {
-          t.fireCd = 1.65 + Math.random() * 0.65;
-          t.burstLeft = 1;
-        } else if (t.type === 'boss_kampfer') {
-          t.fireCd = 1.30 + Math.random() * 0.55;
-          t.burstLeft = 1;
-        } else if (t.type === 'ref_gm79') {
-          t.fireCd = 1.85 + Math.random() * 1.0;
-          t.burstLeft = 2;
-        } else {
-          t.fireCd = t.isMegaBoss ? (1.15 + Math.random() * 0.55) : (t.isBoss ? (1.35 + Math.random() * 0.75) : (1.65 + Math.random() * 1.1));
-          t.burstLeft = t.type === 'boss_gouf' ? 7 : (t.type === 'boss_char' ? 6 : 5);
-        }
+      if (t.fireCd <= 0 && distP < 420 && !(t.slashTime > 0)) {
+        const isRapidMg = !eMeta?.beam && !eMeta?.railgunPrimary && !eMeta?.boomerangPrimary && !eMeta?.missilePrimary && !eMeta?.shotgunPellets && !eMeta?.explosivePrimary;
+        t.fireCd = isRapidMg
+          ? (t.isMegaBoss ? 1.15 : (t.isBoss ? 1.45 : 1.85)) + Math.random() * 0.65
+          : (t.isMegaBoss ? 1.25 : (t.isBoss ? 1.50 : 1.95)) + Math.random() * 0.60;
+        t.burstLeft = isRapidMg ? (t.isBoss ? 5 : 4) : 1;
         t.burstCd = 0;
       }
       if (t.burstLeft > 0 && !(t.slashTime > 0)) {
         t.burstCd -= dt;
         if (t.burstCd <= 0) {
           t.burstLeft--;
-          t.burstCd = t.type === 'ref_gm79' ? 0.26 : (t.type === 'boss_gouf' ? 0.082 : (t.type === 'boss_char' ? 0.088 : (t.type === 'boss_gundam' ? 0.112 : 0.105)));
+          t.burstCd = 0.095;
           t.gatlingRecoil = 1.0;
-          const a = t.aimYaw + (Math.random() - 0.5) * (t.type === 'ref_gm79' ? 0.062 : ((t.type === 'boss_ref_rx78' || t.type === 'boss_guncannon') ? 0.028 : 0.055));
+          const a = t.aimYaw + (Math.random() - 0.5) * 0.045;
           const useMuz = Number.isFinite(t.muzzlePos?.x);
           const fx = useMuz ? t.muzzlePos.x : (t.x + Math.cos(a) * 16);
           const fy = useMuz ? t.muzzlePos.y : (t.y + Math.sin(a) * 16);
           const fz = useMuz ? t.muzzlePos.z : (t.z + 21);
-          if (t.type === 'boss_ref_rx78' || t.type === 'boss_guncannon' || t.type === 'ref_gm79') {
-            // Player-equivalent Beam Rifle / GM Beam Spray Gun (GM balanced directly against Enemy Zaku II!)
-            const isSpray = t.type === 'ref_gm79';
-            const bSpd = isSpray ? 345 : (t.type === 'boss_ref_rx78' ? 680 : 620);
-            const dz = clamp(((t.targetZ ?? mech.z) + 18 - fz) / Math.max(0.08, distP / bSpd), -160, 160);
+          const sTag = { shooterFaction: t.enemyFaction, shooterId: t.id };
+          const dzCalc = (spd) => clamp(((t.targetZ ?? mech.z) + 18 - fz) / Math.max(0.08, distP / spd), -160, 160);
+          if (eMeta?.boomerangPrimary) {
+            const bSpd = 320;
             projectiles.push({
-              type: 'enemy_beam', friendly: false, damage: isSpray ? 22 : (t.type === 'boss_ref_rx78' ? 30 : 26),
-              beam: { length: isSpray ? 26 : 88, range: isSpray ? 340 : 560, speed: bSpd, width: isSpray ? 0.95 : 1.15 },
-              x: fx, y: fy, z: fz, vx: Math.cos(a) * bSpd, vy: Math.sin(a) * bSpd, vz: dz,
-              age: 0, life: isSpray ? 1.05 : 1.15,
+              ...sTag, type: 'boomerang', friendly: false, damage: t.isBoss ? 22 : 16,
+              sdMesh: eMeta.boomerangMesh || '1313', sdScale: 2.0, spin: 0,
+              x: fx, y: fy, z: fz, vx: Math.cos(a) * bSpd, vy: Math.sin(a) * bSpd, vz: dzCalc(bSpd),
+              age: 0, life: 1.45,
             });
-            addFlashLight(fx, fy, fz, 1.0, 0.38, 0.78, isSpray ? 58 : 86, isSpray ? 1.6 : 2.4, 0.12);
-            addParticle({
-              x: fx, y: fy, z: fz, vx: 0, vy: 0, vz: 0, size: isSpray ? 11 : 15, sprite: 16, rot: a,
-              age: 0, life: 0.08, r: 1.0, g: 0.36, b: 0.72, alpha: 1, emissive: true,
-            });
-            sfx.playBeam(!isSpray);
-          } else if (t.type === 'boss_dom') {
-            // Player-equivalent MS-09 Dom 360mm Giant Bazooka (real smoke-trail explosive rocket!)
-            const rSpd = 315;
-            projectiles.push({
-              type: 'bazooka_rocket', friendly: false, damage: 34, smokeTimer: 0,
-              x: fx, y: fy, z: fz, vx: Math.cos(a) * rSpd, vy: Math.sin(a) * rSpd,
-              vz: clamp((mech.z + 16 - fz) / Math.max(0.08, distP / rSpd), -85, 85), age: 0, life: 1.7,
-            });
-            addFlashLight(fx, fy, fz, 1.0, 0.72, 0.3, 88, 2.3, 0.12);
-            sfx.playMetalSlugExplosion(false);
-          } else if (t.type === 'boss_kampfer') {
-            // Player-equivalent MS-18E Kampfer Shotgun (nerfed to 6 pellets, faster punchy spread!)
-            for (let k = 0; k < 6; k++) {
-              const sa = a + (k - 2.5) * 0.072;
-              const pSpd = 350 + (k % 2) * 24;
+            sfx.playPlasmaBlade();
+          } else if (eMeta?.missilePrimary) {
+            const mc = Math.min(2, eMeta.missilePrimaryCount || 1);
+            for (let mi = 0; mi < mc; mi++) {
+              const ma = a + (mi - (mc - 1) * 0.5) * 0.24;
               projectiles.push({
-                type: 'enemy_bolt', friendly: false, damage: 11, lit: (k % 2 === 0),
-                x: fx, y: fy, z: fz, vx: Math.cos(sa) * pSpd, vy: Math.sin(sa) * pSpd,
-                vz: clamp((mech.z + 16 - fz) / Math.max(0.08, distP / pSpd), -85, 85), age: 0, life: 0.88,
+                ...sTag, type: 'missile', friendly: false, damage: t.isBoss ? 18 : 13,
+                sdMesh: eMeta.missilePrimaryMesh || '1312', smokeTimer: 0,
+                x: fx, y: fy, z: fz + mi * 2, vx: Math.cos(ma) * 180, vy: Math.sin(ma) * 180, vz: 35,
+                tx: tgtX, ty: tgtY, tz: (t.targetZ ?? mech.z) + 18, age: 0, life: 2.1,
               });
             }
-            addFlashLight(fx, fy, fz, 1.0, 0.82, 0.4, 85, 2.1, 0.08);
+            sfx.playMissileLaunch();
+          } else if (eMeta?.railgunPrimary) {
+            const rSpd = 540;
+            const perpX = -Math.sin(a), perpY = Math.cos(a);
+            const sides = eMeta.twinPrimary ? [-1, 1] : [0];
+            for (const s of sides) {
+              projectiles.push({
+                ...sTag, type: 'asr_slug', friendly: false, damage: t.isBoss ? 24 : 15, trailTimer: 0,
+                x: fx + perpX * s * 6, y: fy + perpY * s * 6, z: fz,
+                vx: Math.cos(a) * rSpd, vy: Math.sin(a) * rSpd, vz: dzCalc(rSpd), age: 0, life: 1.25,
+              });
+            }
+            addFlashLight(fx, fy, fz, 1.0, 0.88, 0.42, 70, 1.8, 0.09);
             sfx.playAutocannon();
-          } else {
-            const spd = t.isBoss ? 345 : 275;
+          } else if (eMeta?.shotgunPellets) {
+            const pc = Math.min(5, eMeta.shotgunPellets);
+            for (let k = 0; k < pc; k++) {
+              const sa = a + (k - (pc - 1) * 0.5) * 0.085;
+              projectiles.push({
+                ...sTag, type: 'enemy_bolt', friendly: false, damage: 10, lit: k % 2 === 0,
+                x: fx, y: fy, z: fz, vx: Math.cos(sa) * 340, vy: Math.sin(sa) * 340, vz: dzCalc(340), age: 0, life: 0.78,
+              });
+            }
+            sfx.playAutocannon();
+          } else if (eMeta?.explosivePrimary) {
+            const rSpd = 310;
             projectiles.push({
-              type: 'enemy_bolt', friendly: false, damage: t.isBoss ? 19 : 18,
+              ...sTag, type: 'bazooka_rocket', friendly: false, damage: 24, smokeTimer: 0,
+              x: fx, y: fy, z: fz, vx: Math.cos(a) * rSpd, vy: Math.sin(a) * rSpd, vz: dzCalc(rSpd), age: 0, life: 1.5,
+            });
+            sfx.playMetalSlugExplosion(false);
+          } else if (eMeta?.beam) {
+            const bm = eMeta.beam;
+            const isHeavyB = !!(bm.seedCannon || bm.greenCannon);
+            const bSpd = bm.spray ? 420 : (isHeavyB ? 620 : 560);
+            const bc = bm.color || [1.0, 0.28, 0.58];
+            const perpX = -Math.sin(a), perpY = Math.cos(a);
+            const sides = eMeta.twinPrimary ? [-1, 1] : [0];
+            for (const s of sides) {
+              projectiles.push({
+                ...sTag, type: 'enemy_beam', friendly: false,
+                damage: isHeavyB ? (t.isBoss ? 28 : 20) : (bm.spray ? 15 : (t.isBoss ? 21 : 14)),
+                beam: {
+                  length: bm.spray ? 28 : (isHeavyB ? 155 : 88),
+                  range: bm.spray ? 340 : 560,
+                  speed: bSpd,
+                  width: isHeavyB ? 1.55 : (bm.spray ? 0.92 : 1.05),
+                  color: bc,
+                  ...(bm.seedCannon ? { seedCannon: true } : {}),
+                  ...(bm.greenCannon ? { greenCannon: true } : {}),
+                },
+                x: fx + perpX * s * 6, y: fy + perpY * s * 6, z: fz,
+                vx: Math.cos(a) * bSpd, vy: Math.sin(a) * bSpd, vz: dzCalc(bSpd),
+                age: 0, life: bm.spray ? 0.92 : 1.12,
+              });
+            }
+            addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], isHeavyB ? 86 : 62, isHeavyB ? 2.2 : 1.6, 0.10);
+            sfx.playBeam(isHeavyB);
+          } else {
+            const spd = t.isBoss ? 340 : 280;
+            projectiles.push({
+              ...sTag, type: 'enemy_bolt', friendly: false, damage: t.isBoss ? 14 : 11,
               lit: (t.burstLeft % 2 === 0),
-              x: fx, y: fy, z: fz, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd,
-              vz: clamp((mech.z + 18 - fz) / Math.max(0.08, distP / spd), -85, 85), age: 0, life: 1.5,
+              x: fx, y: fy, z: fz, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, vz: dzCalc(spd), age: 0, life: 1.35,
             });
             addParticle({
-              x: fx, y: fy, z: fz, vx: 0, vy: 0, vz: 0, size: t.type === 'boss_gouf' ? 15 : 12, sprite: Math.random() < 0.5 ? 16 : 17, rot: Math.random() * 6.28,
+              x: fx, y: fy, z: fz, vx: 0, vy: 0, vz: 0, size: 12, sprite: Math.random() < 0.5 ? 16 : 17, rot: Math.random() * 6.28,
               age: 0, life: 0.06, r: 1, g: 0.82, b: 0.48, alpha: 1, emissive: true,
             });
-            if (t.type === 'boss_gouf') addFlashLight(fx, fy, fz, 1.0, 0.55, 0.25, 68, 1.7, 0.06);
           }
         }
       }
 
-      // Boss Special Heavy & Sub-Weapons (ALL A/B Bosses now use nerfed player-equivalent arsenals!)
+      // Boss Special Heavy & Signature Weapons (100% Data-Driven from SD SEED unit configs!)
       if (t.isBoss) {
         t.cannonTime = Math.max(0, (t.cannonTime || 0) - dt);
         t.heavyCd -= dt;
-        if (t.heavyCd <= 0 && distP < 420) {
-          const bossTempo = clamp(1.0 - Math.max(0, (t.bossEncNum || 1) - 4) * 0.035, 0.74, 1.0);
-          t.heavyCd = (t.isMegaBoss ? (2.6 + Math.random() * 1.1) : (3.3 + Math.random() * 1.3)) * bossTempo;
-          let fx = t.x + Math.cos(t.aimYaw) * 20, fy = t.y + Math.sin(t.aimYaw) * 20, fz = t.z + 22;
+        if (t.heavyCd <= 0 && distP < 440) {
+          const livingB = Math.max(1, state.activeBosses.length);
+          const bossTempo = clamp((1.0 - Math.max(0, (t.bossEncNum || 1) - 4) * 0.03) * (1 + (livingB - 1) * 0.28), 0.78, 1.9);
+          t.heavyCd = (t.isMegaBoss ? (2.8 + Math.random() * 1.0) : (3.4 + Math.random() * 1.2)) * bossTempo;
+          const b3 = eMeta?.builtin3;
+          const b2 = eMeta?.builtin2;
+          const fx = Number.isFinite(t.muzzlePos?.x) ? t.muzzlePos.x : (t.x + Math.cos(t.aimYaw) * 20);
+          const fy = Number.isFinite(t.muzzlePos?.y) ? t.muzzlePos.y : (t.y + Math.sin(t.aimYaw) * 20);
+          const fz = Number.isFinite(t.muzzlePos?.z) ? t.muzzlePos.z : (t.z + 22);
+          const sTag = { shooterFaction: t.enemyFaction, shooterId: t.id };
+          const dzHeavy = (spd) => clamp(((t.targetZ ?? mech.z) + 18 - fz) / Math.max(0.07, distP / spd), -130, 130);
           const launchEnemyMissiles = (count, dmg, zLaunch) => {
             for (let mi = 0; mi < count; mi++) {
-              const fan = (mi - (count - 1) * 0.5) * 0.38;
+              const fan = (mi - (count - 1) * 0.5) * 0.36;
               const initA = t.aimYaw + fan;
               projectiles.push({
-                type: 'missile', friendly: false, damage: dmg, smokeTimer: 0,
+                ...sTag, type: 'missile', friendly: false, damage: dmg, sdMesh: '1312', smokeTimer: 0,
                 x: t.x + Math.cos(initA) * 12, y: t.y + Math.sin(initA) * 12, z: t.z + zLaunch + (mi % 2) * 3,
-                vx: Math.cos(initA) * 110, vy: Math.sin(initA) * 110, vz: 85 + (mi % 2) * 18,
-                tx: mech.x, ty: mech.y, tz: mech.z + 20, age: 0, life: 2.3,
+                vx: Math.cos(initA) * 125, vy: Math.sin(initA) * 125, vz: 75 + (mi % 2) * 16,
+                tx: tgtX, ty: tgtY, tz: (t.targetZ ?? mech.z) + 18, age: 0, life: 2.3,
               });
             }
             sfx.playMissileLaunch();
           };
 
-          if (t.type === 'boss_gundam') {
-            // RX-79[G] Ground Gundam: 180mm Piercing Cannon (asr_slug) OR 3-Missile Homing Salvo OR close Beam Saber!
-            if (distP < 120 && Math.random() < 0.45) {
-              t.vx = Math.cos(angToPlayer) * 290; t.vy = Math.sin(angToPlayer) * 290;
-              t.evadeTimer = 0.26; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.38;
-              t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
-              sfx.playQuickBoost();
-            } else if (Math.random() < 0.58) {
-              t.cannonTime = 0.68; t.gatlingRecoil = 1.4;
-              const gMuz = heroModels.gundam?.inspection ? pose('gundam', heroModels.gundam.inspection.bones, enemyMotion(t)).muzzle : null;
-              if (gMuz) [fx, fy, fz] = gMuz;
-              const spd = 560; // Balanced high-speed 180mm piercing cannon slug (player is 980)
+          // Close-range melee dash ONLY for units that actually carry melee weapons (not ranged-only Buster/Calamity/Launcher/Verde Buster)
+          if (distP < 110 && !b2 && Math.random() < 0.42) {
+            t.vx = Math.cos(angToPlayer) * 310; t.vy = Math.sin(angToPlayer) * 310;
+            t.evadeTimer = 0.26; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.32;
+            t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
+            sfx.playQuickBoost();
+          } else if (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam || b2?.seedCannon || b2?.greenCannon) {
+            const cSpec = (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam) ? b3 : b2;
+            t.cannonTime = 0.72; t.gatlingRecoil = 1.4;
+            const bc = cSpec.beamColor || (cSpec.greenCannon ? [0.24, 1.0, 0.50] : [1.0, 0.14, 0.22]);
+            const spd = 640;
+            const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
+            const sides = cSpec.twin ? [-1, 1] : [0];
+            for (const s of sides) {
               projectiles.push({
-                type: 'asr_slug', friendly: false, damage: 36, trailTimer: 0,
-                x: fx, y: fy, z: fz, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd,
-                vz: clamp((mech.z + 16 - fz) / Math.max(0.06, distP / spd), -120, 120), age: 0, life: 1.4,
+                ...sTag, type: 'enemy_beam', friendly: false, damage: cSpec.twin ? 24 : 36,
+                beam: {
+                  length: cSpec.beamLength || 195, range: 640, speed: spd,
+                  width: cSpec.beamWidth || 1.75, color: bc,
+                  ...(cSpec.seedCannon ? { seedCannon: true } : {}),
+                  ...(cSpec.greenCannon ? { greenCannon: true } : {}),
+                  ...(cSpec.homingBeam ? { homingBeam: true } : {}),
+                },
+                x: fx + perpX * s * 7, y: fy + perpY * s * 7, z: fz,
+                vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
+                age: 0, life: 1.25,
               });
-              addFlashLight(fx, fy, fz, 1.0, 0.9, 0.52, 115, 3.0, 0.15);
-              sfx.playMetalSlugExplosion(false);
-            } else {
-              launchEnemyMissiles(3, 20, 24);
             }
-          } else if (t.type === 'boss_ref_rx78') {
-            // RX-78-2 Mega-Boss: Beam Saber Dash Cleave OR Federation Hyper Bazooka OR 60mm Head Vulcan Sweep!
-            if (distP < 165) {
-              t.vx = Math.cos(angToPlayer) * 335; t.vy = Math.sin(angToPlayer) * 335;
-              t.evadeTimer = 0.28; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.3;
-              t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
-              sfx.playQuickBoost();
-            } else if (Math.random() < 0.55) {
-              // Player-equivalent Federation Hyper Bazooka (bazooka_rocket with smoke trail!)
-              t.cannonTime = 0.65; t.gatlingRecoil = 1.4;
-              const spd = 345;
+            addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], 125, 3.0, 0.18);
+            sfx.playBeam(true);
+          } else if (b3?.railgun) {
+            t.cannonTime = 0.60; t.gatlingRecoil = 1.3;
+            const spd = 560;
+            const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
+            const count = b3.burst || (b3.twin ? 2 : 1);
+            for (let r = 0; r < count; r++) {
+              const s = (r - (count - 1) * 0.5) * 8;
               projectiles.push({
-                type: 'bazooka_rocket', friendly: false, damage: 38, smokeTimer: 0,
-                x: fx, y: fy, z: fz + 4, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd,
-                vz: clamp((mech.z + 16 - (fz + 4)) / Math.max(0.08, distP / spd), -85, 85), age: 0, life: 1.8,
+                ...sTag, type: 'asr_slug', friendly: false, damage: count >= 3 ? 18 : 28, trailTimer: 0,
+                x: fx + perpX * s, y: fy + perpY * s, z: fz,
+                vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
+                age: 0, life: 1.35,
               });
-              addFlashLight(fx, fy, fz + 4, 1.0, 0.72, 0.3, 100, 2.6, 0.14);
-              sfx.playMetalSlugExplosion(false);
-            } else {
-              // 60mm Head Vulcan sweeping burst!
-              for (let v = 0; v < 6; v++) {
-                const va = t.aimYaw + (v - 2.5) * 0.052;
-                const vSpd = 410;
-                projectiles.push({
-                  type: 'vulcan', friendly: false, vulcan: true, damage: 9,
-                  x: t.x + Math.cos(va) * 14, y: t.y + Math.sin(va) * 14, z: t.z + 34,
-                  vx: Math.cos(va) * vSpd, vy: Math.sin(va) * vSpd,
-                  vz: clamp((mech.z + 18 - (t.z + 34)) / Math.max(0.08, distP / vSpd), -90, 90),
-                  age: 0, life: 0.9,
-                });
-              }
-              sfx.playAutocannon(true);
             }
-          } else if (t.type === 'boss_char') {
-            // MS-06R Char Mega-Boss: Red Comet Heat Hawk Rush OR 280mm Zaku Bazooka + 3 Homing Shield Missiles!
-            if (distP < 155) {
-              t.vx = Math.cos(angToPlayer) * 360; t.vy = Math.sin(angToPlayer) * 360;
-              t.evadeTimer = 0.28; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.25;
-              t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
-              sfx.playQuickBoost();
-            } else {
-              t.cannonTime = 0.65; t.gatlingRecoil = 1.4;
-              const spd = 350;
+            addFlashLight(fx, fy, fz, 1.0, 0.90, 0.45, 95, 2.4, 0.13);
+            sfx.playAutocannon();
+          } else if (b3?.weapon === 'funnel') {
+            // Providence DRAGOON: 5 emerald green beams fanning from surrounding floating pod flashes!
+            t.cannonTime = 0.68;
+            sfx.playBeam(true);
+            for (let fi = 0; fi < 5; fi++) {
+              const angF = (fi / 5) * Math.PI * 2 + state.time * 0.7;
+              const ox = t.x + Math.cos(angF) * 44;
+              const oy = t.y + Math.sin(angF) * 44;
+              const oz = t.z + 32 + (fi % 2) * 8;
+              const aimF = Math.atan2(tgtY - oy, tgtX - ox) + (Math.random() - 0.5) * 0.10;
+              const fSpd = 560;
               projectiles.push({
-                type: 'bazooka_rocket', friendly: false, damage: 40, smokeTimer: 0,
-                x: fx, y: fy, z: fz + 4, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd,
-                vz: clamp((mech.z + 16 - (fz + 4)) / Math.max(0.08, distP / spd), -85, 85), age: 0, life: 1.8,
+                ...sTag, type: 'enemy_beam', friendly: false, damage: 15,
+                beam: { length: 68, range: 520, speed: fSpd, width: 0.95, color: [0.24, 1.0, 0.50] },
+                x: ox, y: oy, z: oz, vx: Math.cos(aimF) * fSpd, vy: Math.sin(aimF) * fSpd,
+                vz: clamp(((t.targetZ ?? mech.z) + 18 - oz) / Math.max(0.08, Math.hypot(tgtX - ox, tgtY - oy) / fSpd), -130, 130),
+                age: 0, life: 1.05,
               });
-              addFlashLight(fx, fy, fz + 4, 1.0, 0.58, 0.25, 105, 2.7, 0.14);
-              sfx.playMetalSlugExplosion(false);
-              // Shoulder Shield 5-Tube Pod Homing Salvo (nerfed to 3 curved homing missiles!)
-              launchEnemyMissiles(3, 20, 28);
+              addFlashLight(ox, oy, oz, 0.24, 1.0, 0.52, 54, 1.8, 0.12);
             }
-          } else if (t.type === 'boss_guncannon') {
-            // RX-77-2 Guncannon Boss: Close Power Punch OR Twin 240mm Shoulder Cannons (bazooka_rocket x2) OR 60mm Vulcan!
-            if (distP < 105) {
-              t.vx = Math.cos(angToPlayer) * 260; t.vy = Math.sin(angToPlayer) * 260;
-              t.evadeTimer = 0.24; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.4;
-              t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
-            } else if (Math.random() < 0.70) {
-              t.cannonTime = 0.65; t.gatlingRecoil = 1.4;
-              const spd = 365;
-              const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
-              for (const side of [-1, 1]) {
-                const sx2 = t.x + Math.cos(t.aimYaw) * 16 + perpX * 5.2 * side;
-                const sy2 = t.y + Math.sin(t.aimYaw) * 16 + perpY * 5.2 * side;
-                projectiles.push({
-                  type: 'bazooka_rocket', friendly: false, damage: 28, smokeTimer: 0,
-                  x: sx2, y: sy2, z: t.z + 32, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd,
-                  vz: clamp((mech.z + 14 - (t.z + 32)) / Math.max(0.08, distP / spd), -85, 85), age: 0, life: 1.8,
-                });
-              }
-              addFlashLight(fx, fy, t.z + 32, 1.0, 0.8, 0.35, 95, 2.6, 0.15);
-              sfx.playMetalSlugExplosion(false);
-            } else {
-              for (let v = 0; v < 5; v++) {
-                const va = t.aimYaw + (v - 2) * 0.055;
-                const vSpd = 395;
-                projectiles.push({
-                  type: 'vulcan', friendly: false, vulcan: true, damage: 8,
-                  x: t.x + Math.cos(va) * 14, y: t.y + Math.sin(va) * 14, z: t.z + 34,
-                  vx: Math.cos(va) * vSpd, vy: Math.sin(va) * vSpd,
-                  vz: clamp((mech.z + 18 - (t.z + 34)) / Math.max(0.08, distP / vSpd), -90, 90),
-                  age: 0, life: 0.9,
-                });
-              }
-              sfx.playAutocannon(true);
+          } else if (b3?.weapon === 'boomerang') {
+            const bSpd = 335;
+            for (const s of [-1, 1]) {
+              const ba = t.aimYaw + s * 0.16;
+              projectiles.push({
+                ...sTag, type: 'boomerang', friendly: false, damage: 22, sdMesh: '1313', sdScale: 2.0, spin: 0,
+                x: fx, y: fy, z: fz, vx: Math.cos(ba) * bSpd, vy: Math.sin(ba) * bSpd, vz: dzHeavy(bSpd),
+                age: 0, life: 1.5,
+              });
             }
-          } else if (t.type === 'boss_dom') {
-            // MS-09 Dom Boss: Close-mid 130° Chest Scattering Beam Flash OR Heat Saber Dash Slash!
-            if (distP < 150 && Math.random() < 0.55) {
-              const ox = t.x + Math.cos(t.aimYaw) * 10, oy = t.y + Math.sin(t.aimYaw) * 10, oz = t.z + 24;
-              sfx.playBeam(true);
-              addFlashLight(ox, oy, oz, 1.0, 0.94, 0.45, 150, 3.6, 0.26);
-              const halfCone = (65 * Math.PI) / 180;
-              for (let k = 0; k < 14; k++) {
-                const ang = t.aimYaw + (k / 13 - 0.5) * (halfCone * 2);
-                const spd = 270 + (k % 3) * 45;
-                addParticle({
-                  x: ox, y: oy, z: oz, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, vz: 0,
-                  drag: 1.6, size: 12, growRate: 14, sprite: 16, rot: ang, age: 0, life: 0.34,
-                  r: 1.0, g: 0.95, b: 0.48, alpha: 0.95, emissive: true,
-                });
-              }
-              const angDiff = Math.abs(wrapAngle(angToPlayer - t.aimYaw));
-              if (distP <= 130 && angDiff <= halfCone) {
-                damagePlayer(18, mech.x, mech.y, mech.z + 18);
-                applyParalysis(mech, true, 1.15);
-              }
-            } else {
-              t.vx = Math.cos(angToPlayer) * 320; t.vy = Math.sin(angToPlayer) * 320;
-              t.evadeTimer = 0.28; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.4;
-              t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
-              sfx.playQuickBoost();
-            }
-          } else if (t.type === 'boss_kampfer') {
-            // MS-18E Kampfer Boss: Beam Saber Rush OR Twin Shoulder Bazooka OR Twin Sturm Fausts!
-            if (distP < 155) {
-              t.vx = Math.cos(angToPlayer) * 350; t.vy = Math.sin(angToPlayer) * 350;
-              t.evadeTimer = 0.28; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.28;
-              t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
-              sfx.playQuickBoost();
-            } else {
-              t.cannonTime = 0.65; t.gatlingRecoil = 1.4;
-              const spd = 345;
-              const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
-              for (const side of [-1, 1]) {
-                const sx2 = t.x + Math.cos(t.aimYaw) * 16 + perpX * 9.5 * side;
-                const sy2 = t.y + Math.sin(t.aimYaw) * 16 + perpY * 9.5 * side;
-                projectiles.push({
-                  type: 'bazooka_rocket', friendly: false, damage: 26, smokeTimer: 0,
-                  x: sx2, y: sy2, z: t.z + 26, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd,
-                  vz: clamp((mech.z + 14 - (t.z + 26)) / Math.max(0.08, distP / spd), -80, 80), age: 0, life: 1.8,
-                });
-              }
-              addFlashLight(fx, fy, t.z + 26, 1.0, 0.72, 0.3, 95, 2.5, 0.14);
-              sfx.playMetalSlugExplosion(false);
-            }
-          } else {
-            // Gouf Custom: Mid-range Heat Rod Grapple (pull + 2s paralysis) or Heat Sword Rush Cleave!
+            sfx.playPlasmaBlade();
+          } else if (b3?.weapon === 'whip') {
             t.whipCd = Math.max(0, (t.whipCd || 0) - 1.5);
-            if (distP > 95 && distP < 230 && (t.whipCd || 0) <= 0) {
+            if (distP > 85 && distP < 260 && (t.whipCd || 0) <= 0) {
               t.whipCd = 5.5 + Math.random() * 2.0;
-              fireHeatRod(t, false, mech.x, mech.y, mech.z + 18);
-            } else {
-              t.vx = Math.cos(angToPlayer) * 310;
-              t.vy = Math.sin(angToPlayer) * 310;
-              t.evadeTimer = 0.28;
-              t.slashStep = 0;
-              t.slashDur = strikes[0].duration * 1.4;
-              t.slashTime = t.slashDur;
-              t.slashHitDone = false;
-              t.burstLeft = 0;
-              sfx.playQuickBoost();
+              fireHeatRod(t, false, tgtX, tgtY, (t.targetZ ?? mech.z) + 18);
             }
+          } else if (b3?.weapon === 'rush') {
+            t.vx = Math.cos(angToPlayer) * 350; t.vy = Math.sin(angToPlayer) * 350;
+            t.evadeTimer = 0.28; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.25;
+            t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
+            addWindShockwave(t.x, t.y, 92, 1.5, 250);
+            sfx.playQuickBoost();
+          } else if (b3?.weapon === 'missile' || b2?.weapon === 'missile') {
+            const mc = Math.min(4, b3?.weapon === 'missile' ? (b3.count || 3) : (b2.count || 3));
+            launchEnemyMissiles(mc, 19, 26);
+          } else if (b3?.weapon === 'bazooka' || b2?.weapon === 'bazooka') {
+            t.cannonTime = 0.62; t.gatlingRecoil = 1.3;
+            const spd = 345;
+            projectiles.push({
+              ...sTag, type: 'bazooka_rocket', friendly: false, damage: 34, sdMesh: '0435', smokeTimer: 0,
+              x: fx, y: fy, z: fz + 3, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
+              age: 0, life: 1.8,
+            });
+            addFlashLight(fx, fy, fz + 3, 1.0, 0.72, 0.30, 96, 2.5, 0.14);
+            sfx.playMetalSlugExplosion(false);
+          } else if (b3?.weapon === 'vulcan') {
+            for (let v = 0; v < 6; v++) {
+              const va = t.aimYaw + (v - 2.5) * 0.055;
+              const vSpd = 415;
+              projectiles.push({
+                ...sTag, type: 'vulcan', friendly: false, vulcan: true, damage: 9,
+                x: t.x + Math.cos(va) * 14, y: t.y + Math.sin(va) * 14, z: t.z + 30,
+                vx: Math.cos(va) * vSpd, vy: Math.sin(va) * vSpd, vz: dzHeavy(vSpd),
+                age: 0, life: 0.9,
+              });
+            }
+            sfx.playAutocannon(true);
           }
         }
       }
@@ -7226,8 +8458,9 @@ function update(dt) {
       t.vx = lerp(t.vx || 0, (Math.cos(angToPlayer) * radial + Math.cos(tangA) * (isPod ? 0.68 : 0.45)) * moveSpd, Math.min(1, dt * (isPod ? 2.8 : 3.5)));
       t.vy = lerp(t.vy || 0, (Math.sin(angToPlayer) * radial + Math.sin(tangA) * (isPod ? 0.68 : 0.45)) * moveSpd, Math.min(1, dt * (isPod ? 2.8 : 3.5)));
       const slowMultT = (t.slowTimer || 0) > 0 ? (1 - (t.slowPct || 0.25)) : 1.0;
-      t.x = clamp(t.x + t.vx * dt * slowMultT, 185, WORLD_W - 185);
-      t.y = clamp(t.y + t.vy * dt * slowMultT, 185, WORLD_H - 185);
+      const _pbE2 = getActivePlayableBounds();
+      t.x = clamp(t.x + t.vx * dt * slowMultT, _pbE2.minX + 5, _pbE2.maxX - 5);
+      t.y = clamp(t.y + t.vy * dt * slowMultT, _pbE2.minY + 5, _pbE2.maxY - 5);
       if (isPod) {
         t.z = 12 + Math.sin(state.time * 2.4 + (t.bobPhase || 0)) * 3.5;
       } else {
@@ -7626,6 +8859,21 @@ function update(dt) {
             reachedGoal=true;
             break;
           }
+          if (p.shooterFaction) {
+            let hitRival = null;
+            for (let j = 0; j < destructibles.length; j++) {
+              const other = destructibles[j];
+              if (!other.isEnemy || other.hp <= 0 || other.id === p.shooterId || !other.enemyFaction || other.enemyFaction === p.shooterFaction) continue;
+              if (p.z < other.z - 4 || p.z > other.z + other.height + 6) continue;
+              const rR = other.radius + 5;
+              if ((p.x - other.x) ** 2 + (p.y - other.y) ** 2 < rR * rR) { hitRival = other; break; }
+            }
+            if (hitRival) {
+              damageTarget(hitRival, Math.round((p.damage || 18) * 1.45), p.x, p.y, p.z, 12, Math.atan2(p.vy, p.vx), 'sub');
+              reachedGoal = true;
+              break;
+            }
+          }
           if (whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && (p.x - whiteBaseEvent.x) ** 2 + (p.y - whiteBaseEvent.y) ** 2 < 68 * 68) {
             damageFriendlyShip(whiteBaseEvent, p.damage || 16, p.x, p.y, p.z);
             reachedGoal = true;
@@ -7754,13 +9002,28 @@ function update(dt) {
           spawnMetalSlugExplosion(p.x, p.y, p.z, p.type === 'bazooka_rocket');
         }
         hit = true;
-      } else if (whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && Math.hypot(p.x - whiteBaseEvent.x, p.y - whiteBaseEvent.y) < whiteBaseEvent.radius) {
+      }
+      if (!hit && p.shooterFaction) {
+        for (const other of destructibles) {
+          if (!other.isEnemy || other.hp <= 0 || other.id === p.shooterId || !other.enemyFaction || other.enemyFaction === p.shooterFaction) continue;
+          const rR = (other.radius || 12) + hitRad - 4;
+          if (Math.hypot(p.x - other.x, p.y - other.y) < rR && p.z >= other.z - 4 && p.z <= other.z + other.height + 6) {
+            damageTarget(other, Math.round((p.damage || 18) * 1.45), p.x, p.y, p.z, 18, Math.atan2(p.vy, p.vx), 'sub');
+            if (p.type === 'tank_shell' || p.type === 'bazooka_rocket' || p.type === 'missile') {
+              spawnMetalSlugExplosion(p.x, p.y, p.z, p.type === 'bazooka_rocket');
+            }
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit && whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && Math.hypot(p.x - whiteBaseEvent.x, p.y - whiteBaseEvent.y) < whiteBaseEvent.radius) {
         damageFriendlyShip(whiteBaseEvent, p.damage || 16, p.x, p.y, p.z);
         if (p.type === 'tank_shell' || p.type === 'bazooka_rocket' || p.type === 'missile') {
           spawnMetalSlugExplosion(p.x, p.y, p.z, false);
         }
         hit = true;
-      } else if (inSpace) {
+      } else if (!hit && inSpace) {
         for (const fsh of spaceFleet) {
           if (!fsh.isFriendly || fsh.hp <= 0 || fsh.entering) continue;
           if (Math.hypot(p.x - fsh.x, p.y - fsh.y) < fsh.radius * 0.88) {
@@ -7805,7 +9068,7 @@ function update(dt) {
             damagePlayer(p.damage || 20, p.x, p.y, iz);
           }
         }
-      } else if (iz <= 2 && cityMap.isWater(p.x, p.y)) {
+      } else if (iz <= 2 && getActiveCityMap().isWater(p.x, p.y)) {
         addRipple(p.x, p.y, 24);
         addParticle({
           x: p.x, y: p.y, z: 2, vx: 0, vy: 0, vz: 28, gravity: 140, size: 9,
@@ -7846,11 +9109,11 @@ function update(dt) {
     p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt; p.z += (p.vz || 0) * dt;
     if (!isSpaceMap() && p.z < 0.5 && p.bounce) {
       p.z = 0.5; p.vz = Math.abs(p.vz) * p.bounce; p.vx *= 0.65; p.vy *= 0.65;
-      if (cityMap.isWater(p.x, p.y) && Math.random() < 0.35) addRipple(p.x, p.y, 14);
+      if (getActiveCityMap().isWater(p.x, p.y) && Math.random() < 0.35) addRipple(p.x, p.y, 14);
     }
     if (p.growRate) p.size += p.growRate * dt;
     if (p.rotSpeed) p.rot = (p.rot || 0) + p.rotSpeed * dt;
-    if (p.alignVel) p.rot = Math.atan2(-(p.vy || 0) * 0.6293 + (p.vz || 0) * 0.7771, p.vx || 0.001);
+    if (p.alignVel) p.rot = Math.atan2(-(p.vy || 0) * SIN_E + (p.vz || 0) * COS_E, p.vx || 0.001);
     if (p.animFrames) p.sprite = p.animStart + Math.min(p.animFrames - 1, Math.floor((p.age / p.life) * p.animFrames));
   }
   for (let i = ripples.length - 1; i >= 0; i--) {
@@ -8421,16 +9684,18 @@ function buildRenderFrame() {
 
   const hangarItem = state.mode === 'hangar' ? HANGAR_CATALOG[state.hangarIdx] : null;
   const activeSpaceMode = (state.mode === 'hangar') ? !!hangarItem?.isSpaceUnit : (state.mode === 'playing' && isSpaceMap());
+  const activeBuildings = getActiveStaticBuildings();
+  setCameraElevation(33);
 
-  // Static Ruined City Architecture (skipped cleanly in Deep Space Mode!)
+  // Static Native Pixel Theater Architecture (skipped cleanly in Deep Space Mode!)
   const invZoom = 1.0 / Math.max(0.62, state.zoom * 0.85);
   const cullX = 460 * invZoom;
   const cullY = 390 * invZoom;
   const fxCullX = cullX + 40;
   const fxCullY = cullY + 40;
   if (!activeSpaceMode) {
-    for (let i = 0; i < staticBuildings.length; i++) {
-      const sb = staticBuildings[i];
+    for (let i = 0; i < activeBuildings.length; i++) {
+      const sb = activeBuildings[i];
       if (Math.abs(sb.x - camX) > cullX || Math.abs(sb.y - camY) > cullY) continue;
       voxelDraws.push({ mesh: sb.mesh, x: sb.x, y: sb.y, z: sb.z, rot: sb.rot });
       if (sb.shadow) shadows.push(sb.shadow);
@@ -8485,6 +9750,12 @@ function buildRenderFrame() {
         lights.push({ x: f.x, y: f.y, z: f.z, r: 0.24, g: 1.0, b: 0.52, radius: 34, intensity: 0.9 });
       }
     }
+    if (hangarFatum) {
+      drawSdSubtree(voxelDraws, heroModels, 'O15071', 'fatum', 'fatumRootIdx', {
+        x: hangarFatum.x, y: hangarFatum.y, z: hangarFatum.z, yaw: hangarFatum.yaw, pitch: 0,
+      });
+      lights.push({ x: hangarFatum.x, y: hangarFatum.y, z: hangarFatum.z, r: 1.0, g: 0.35, b: 0.62, radius: 48, intensity: 1.1 });
+    }
 
     // Render Live Hangar Demo Bullets, Rockets & Heavy Shells in the shared-depth pixel VFX pipeline!
     for (let i = 0; i < hangarShots.length; i++) {
@@ -8496,7 +9767,7 @@ function buildRenderFrame() {
         else lights.push({ x: s.x, y: s.y, z: s.z, r: 1.0, g: 0.25, b: 0.65, radius: 42, intensity: 1.25 });
         continue;
       }
-      const rotS = Math.atan2(-s.vy * 0.6293 + s.vz * 0.7771, s.vx);
+      const rotS = Math.atan2(-s.vy * SIN_E + s.vz * COS_E, s.vx);
       if (s.sdMesh && heroModels.sdFx?.[s.sdMesh]) {
         const isBoom = s.kind === 'boomerang';
         const hSpd = Math.max(1, Math.hypot(s.vx, s.vy));
@@ -8538,6 +9809,8 @@ function buildRenderFrame() {
     _frameObj.lighting = activeSpaceMode ? SPACE_LIGHTING : LIGHTING_PRESETS[state.lightPresetIdx];
     _frameObj.spaceMode = activeSpaceMode;
     _frameObj.spaceFlip = false;
+    _frameObj.skipGround = false;
+    _frameObj.groundTheme = 0;
     _frameObj.mechDownwash.x = 0; _frameObj.mechDownwash.y = 0; _frameObj.mechDownwash.z = 99; _frameObj.mechDownwash.strength = 0;
     _frameObj.maxLights = getActiveMaxLights();
     _frameObj.maxParticles = getActiveMaxParticles();
@@ -8594,6 +9867,13 @@ function buildRenderFrame() {
         }, null);
       }
       drawMotion(voxelDraws, heroModels, resolveDisplayModelId(id, (mech.shoot3AnimTimer || 0) > 0), playerMotion(false), mech.muzzlePos);
+      if (!activeSpaceMode && getActiveMap().hasWaterSlow && mech.z < 1 && getActiveCityMap().isWater(mech.x, mech.y)) {
+        const ringPulse = 1.0 + Math.sin(state.time * 8.0) * 0.14;
+        renderParticles.push({
+          x: mech.x, y: mech.y, z: 0.6, size: 24 * ringPulse, scaleY: 0.58,
+          sprite: 20, rot: 0, r: 0.80, g: 0.96, b: 1.0, alpha: 0.78, emissive: false,
+        });
+      }
     }
     shadows.push({ x: mech.x, y: mech.y, z: mech.z + 20, radius: 19 });
   }
@@ -8629,6 +9909,12 @@ function buildRenderFrame() {
       lights.push({ x: f.x, y: f.y, z: f.z, r: 0.24, g: 1.0, b: 0.52, radius: 32, intensity: 0.85 });
     }
   }
+  if (activeFatum && Math.abs(activeFatum.x - camX) <= cullX + 60 && Math.abs(activeFatum.y - camY) <= cullY + 60) {
+    drawSdSubtree(voxelDraws, heroModels, 'O15071', 'fatum', 'fatumRootIdx', {
+      x: activeFatum.x, y: activeFatum.y, z: activeFatum.z, yaw: activeFatum.yaw, pitch: activeFatum.pitch || 0,
+    });
+    lights.push({ x: activeFatum.x, y: activeFatum.y, z: activeFatum.z, r: 1.0, g: 0.35, b: 0.62, radius: 52, intensity: 1.15 });
+  }
 
   // Render All Enemies, Bosses, Tanks & Diverse Urban Cover Props (viewport-culled!)
   for (const t of destructibles) {
@@ -8639,8 +9925,25 @@ function buildRenderFrame() {
     if (t.isMs && heroModels[unitId]?.inspection) {
       t.muzzlePos ??= {};
       drawMotion(voxelDraws, heroModels, resolveDisplayModelId(unitId, (t.cannonTime || 0) > 0), enemyMotion(t), t.muzzlePos);
+      if (!activeSpaceMode && getActiveMap().hasWaterSlow && (t.z || 0) < 1 && getActiveCityMap().isWater(t.x, t.y)) {
+        const erp = 1.0 + Math.sin(state.time * 7.2 + (t.id || 0)) * 0.14;
+        renderParticles.push({
+          x: t.x, y: t.y, z: 0.6, size: 22 * erp, scaleY: 0.58,
+          sprite: 20, rot: 0, r: 0.80, g: 0.96, b: 1.0, alpha: 0.70, emissive: false,
+        });
+      }
       shadows.push({ x: t.x, y: t.y, z: t.z + 21, radius: t.isBoss ? 22 : 19 });
       if (t.isBoss) lights.push({ x: t.x, y: t.y, z: t.z + 26, r: 1.0, g: 0.82, b: 0.45, radius: 64, intensity: 0.75 });
+    } else if (t.type === 'charred_ms' && heroModels[t.wreckModelId]?.inspection) {
+      drawMotion(voxelDraws, heroModels, t.wreckModelId, {
+        x: t.x, y: t.y, z: t.z - 2.5,
+        legYaw: t.yaw, aimYaw: t.yaw,
+        pitch: t.pitch || 0.95, roll: t.roll || 0.65,
+        time: 0, stride: 0, speed: 0, air: 0, dash: 0,
+        weapon: 1, swing: -1, hitFlash: t.hitFlash || 0,
+        rigTint: [0.05, 0.05, 0.06, 0.88], isGhost: true,
+      });
+      shadows.push({ x: t.x, y: t.y, z: t.z + 8, radius: 18 });
     } else if (t.mesh) {
       voxelDraws.push({ mesh: t.mesh, x: t.x, y: t.y, z: t.z, rot: buildRot3(t.yaw), hitFlash: t.hitFlash });
       if (t.type === 'bus' || t.type === 'truck' || t.type === 'apc' || t.type === 'car' || t.type === 'fuel' || t.type === 'generator') {
@@ -8682,7 +9985,7 @@ function buildRenderFrame() {
     const p = projectiles[i];
     if (Math.abs(p.x - camX) > fxCullX || Math.abs(p.y - camY) > fxCullY) continue;
     // Exact screen-space (+X right, +Y up) flight angle — fixes diagonal double-flip distortion!
-    const rot = Math.atan2(-p.vy * 0.6293 + p.vz * 0.7771, p.vx);
+    const rot = Math.atan2(-p.vy * SIN_E + p.vz * COS_E, p.vx);
     const effSdMesh = p.sdMesh || (p.type === 'missile' ? '1312' : p.type === 'bazooka_rocket' ? '0435' : p.type === 'asr_slug' ? '2096' : p.type === 'boomerang' ? '2226' : null);
     if (p.beam) {
       const bc = p.beam.color || [1, 0.22, 0.59];
@@ -8738,14 +10041,23 @@ function buildRenderFrame() {
     renderParticles.push(a);
   }
 
+  const activeMapForFrame = (state.mode === 'playing') ? getActiveMap() : null;
   _frameObj.camX = camX; _frameObj.camY = camY; _frameObj.zoom = state.zoom; _frameObj.time = state.time;
-  _frameObj.lighting = activeSpaceMode ? SPACE_LIGHTING : getInterpolatedLighting();
+  _frameObj.lighting = activeSpaceMode
+    ? SPACE_LIGHTING
+    : activeMapForFrame?.isDesert
+      ? DESERT_LIGHTING
+      : activeMapForFrame?.hasWaterSlow
+        ? COASTAL_LIGHTING
+        : getInterpolatedLighting();
   _frameObj.spaceMode = activeSpaceMode;
   _frameObj.spaceFlip = (state.mode === 'playing' && activeSpaceMode && state.faction === 'zaft');
+  _frameObj.skipGround = false;
+  _frameObj.groundTheme = activeMapForFrame ? (activeMapForFrame.groundTheme || 0) : 0;
   _frameObj.mechDownwash.x = mech.x; _frameObj.mechDownwash.y = mech.y; _frameObj.mechDownwash.z = mech.z; _frameObj.mechDownwash.strength = activeSpaceMode ? 0 : thrustPower;
   _frameObj.maxLights = getActiveMaxLights();
   _frameObj.maxParticles = getActiveMaxParticles();
-  _frameObj.grassDrawCount = activeSpaceMode ? 0 : getActiveGrassCount();
+  _frameObj.grassDrawCount = (activeSpaceMode || !getActiveMap().hasGrass) ? 0 : getActiveGrassCount();
   return _frameObj;
 }
 
@@ -8796,7 +10108,6 @@ function drawCockpitContacts(ctx,cx,radCy,rxR,ryR) {
   }
 }
 
-const cockpitReferenceArt = ['beam_rifle', 'beam_saber', 'bazooka', 'vulcan'];
 function drawBattleCockpit(coreWidth, slots, waveInfo) {
   if (!pixelHud) return;
   drawPixelHud(cockpitCtx, pixelHud, {
@@ -8810,16 +10121,17 @@ function drawBattleCockpit(coreWidth, slots, waveInfo) {
     time: state.time,
     contacts: drawCockpitContacts,
     waveInfo,
-    slots: slots?.map((slot,i) => ({
+    slots: slots?.map((slot) => ({
       key: slot.id,
-      value: slot.valMain,
-      progress: slot.ratio,
+      value: slot.empty ? '' : slot.valMain,
+      progress: slot.empty ? null : slot.ratio,
       warn: slot.warn,
       active: slot.active,
       auto: slot.autoLit,
       disabled: slot.dim,
-      unavailable: slot.art !== cockpitReferenceArt[i],
-      icon: slot.art === cockpitReferenceArt[i] ? null : HUD_WEAPON_IMGS[slot.art],
+      empty: !!slot.empty,
+      unavailable: true,
+      icon: slot.empty || !slot.art ? null : HUD_WEAPON_IMGS[slot.art],
     })),
   });
 }
@@ -9187,6 +10499,71 @@ function drawRushBreakthrough(ctx, frame, x, y, z, yaw, power = 1) {
   ctx.restore();
 }
 
+// Stargazer Gundam Voiture Lumiere — intersecting 3D emerald-green holographic energy rings!
+function drawStargazerRings(ctx, frame, x, y, z, yaw, time, power = 1, mode = 'rush') {
+  const zm = frame.zoom;
+  const cx = x, cy = y, cz = z + 15;
+  const isMelee = mode === 'melee';
+  const rings = isMelee
+    ? [
+        { r: 27, tiltX: 0.65, tiltY: 0.35, spin: time * 8.5 + yaw },
+        { r: 22, tiltX: -0.58, tiltY: 0.72, spin: -time * 9.8 + yaw + 1.4 },
+      ]
+    : [
+        { r: 32, tiltX: 0.72, tiltY: 0.25, spin: time * 4.2 + yaw },
+        { r: 29, tiltX: -0.68, tiltY: 0.55, spin: -time * 4.8 + yaw + 1.1 },
+        { r: 34, tiltX: 0.18, tiltY: -0.78, spin: time * 3.6 + yaw + 2.2 },
+        { r: 26, tiltX: -0.22, tiltY: -0.35, spin: -time * 5.2 + yaw + 0.7 },
+      ];
+  const segs = 30;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = clamp(power, 0, 1);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const cScr = worldToScreen(cx, cy, cz, frame.camX, frame.camY, zm);
+  const hR = (isMelee ? 22 : 30) * zm;
+  const hg = ctx.createRadialGradient(cScr.x, cScr.y, hR * 0.1, cScr.x, cScr.y, hR);
+  hg.addColorStop(0, `rgba(180,255,210,${(isMelee ? 0.18 : 0.26).toFixed(3)})`);
+  hg.addColorStop(0.55, `rgba(38,255,120,${(isMelee ? 0.10 : 0.14).toFixed(3)})`);
+  hg.addColorStop(1, 'rgba(20,255,110,0)');
+  ctx.fillStyle = hg;
+  ctx.beginPath();
+  ctx.arc(cScr.x, cScr.y, hR, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (const rg of rings) {
+    const cxR = Math.cos(rg.tiltX), sxR = Math.sin(rg.tiltX);
+    const cyR = Math.cos(rg.tiltY), syR = Math.sin(rg.tiltY);
+    const czR = Math.cos(rg.spin), szR = Math.sin(rg.spin);
+    ctx.beginPath();
+    for (let i = 0; i <= segs; i++) {
+      const th = (i / segs) * Math.PI * 2;
+      const px = Math.cos(th) * rg.r;
+      const py = Math.sin(th) * rg.r;
+      const pz = 0;
+      const y1 = py * cxR - pz * sxR, z1 = py * sxR + pz * cxR;
+      const x2 = px * cyR + z1 * syR, z2 = -px * syR + z1 * cyR;
+      const x3 = x2 * czR - y1 * szR, y3 = x2 * szR + y1 * czR;
+      const sp = worldToScreen(cx + x3, cy + y3, cz + z2 * 0.85, frame.camX, frame.camY, zm);
+      if (i === 0) ctx.moveTo(sp.x, sp.y);
+      else ctx.lineTo(sp.x, sp.y);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(24, 255, 118, 0.26)';
+    ctx.lineWidth = Math.max(4.8, zm * 5.2);
+    ctx.stroke();
+    ctx.strokeStyle = '#28ff78';
+    ctx.lineWidth = Math.max(2.0, zm * 2.2);
+    ctx.stroke();
+    ctx.strokeStyle = '#eafff2';
+    ctx.lineWidth = Math.max(0.8, zm * 0.9);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawHud(frame) {
   const ctx = hudCtx;
   cockpitCtx.setTransform(cockpitCanvas.width/cockpitWidth, 0, 0, cockpitCanvas.height/cockpitHeight, 0, 0);
@@ -9263,12 +10640,25 @@ function drawHud(frame) {
     ctx.restore();
   }
   for(const draw of frame.voxelDraws)if(draw.trail)drawTrail(ctx,frame,draw.trail);
-  if (state.mode === 'playing' && mech.rushTimer > 0) {
-    drawRushBreakthrough(ctx, frame, mech.x, mech.y, mech.z, mech.aimYaw, Math.min(1, mech.rushTimer / 0.14));
-  } else if (state.mode === 'hangar' && !state.hangarRigMode && state.hangarWeapon === 'special' && state.hangarAction === 'attack' && state.hangarAttackTimer > 0) {
-    const hRush = HANGAR_CATALOG[state.hangarIdx];
-    if (PLAYABLE_UNITS[hRush?.id]?.builtin3?.weapon === 'rush') {
-      drawRushBreakthrough(ctx, frame, MAP_CX, MAP_CY, 0, state.hangarAngle, Math.min(1, state.hangarAttackTimer / 0.18));
+  if (state.mode === 'playing') {
+    const au = getActiveUnit();
+    if (mech.rushTimer > 0) {
+      const pwr = Math.min(1, mech.rushTimer / 0.14);
+      if (au.builtin3?.rushStyle === 'stargazer') drawStargazerRings(ctx, frame, mech.x, mech.y, mech.z, mech.aimYaw, state.time, pwr, 'rush');
+      else drawRushBreakthrough(ctx, frame, mech.x, mech.y, mech.z, mech.aimYaw, pwr);
+    }
+    if (au.stargazerRings && mech.axeSwingTime > 0) {
+      drawStargazerRings(ctx, frame, mech.x, mech.y, mech.z, mech.aimYaw, state.time, Math.min(1, mech.axeSwingTime / 0.12), 'melee');
+    }
+  } else if (state.mode === 'hangar' && !state.hangarRigMode && state.hangarAction === 'attack' && state.hangarAttackTimer > 0) {
+    const hItemR = HANGAR_CATALOG[state.hangarIdx];
+    const hMetaR = PLAYABLE_UNITS[hItemR?.id];
+    if (state.hangarWeapon === 'special' && hMetaR?.builtin3?.weapon === 'rush') {
+      const pwr = Math.min(1, state.hangarAttackTimer / 0.18);
+      if (hMetaR.builtin3.rushStyle === 'stargazer') drawStargazerRings(ctx, frame, MAP_CX, MAP_CY, 0, state.hangarAngle, state.time, pwr, 'rush');
+      else drawRushBreakthrough(ctx, frame, MAP_CX, MAP_CY, 0, state.hangarAngle, pwr);
+    } else if (state.hangarWeapon === 'melee' && hMetaR?.stargazerRings) {
+      drawStargazerRings(ctx, frame, MAP_CX, MAP_CY, 0, state.hangarAngle, state.time, Math.min(1, state.hangarAttackTimer / 0.14), 'melee');
     }
   }
   for(const w of activeWhips){
@@ -9971,6 +11361,71 @@ function drawHud(frame) {
     ctx.restore();
   }
 
+  // Freedom Gundam Sky-Drop Cutscene Letterbox, Landing Beacon & Beam Shaft
+  if (state.freedomIntro) {
+    const fi = state.freedomIntro;
+    const tImpact = fi.durLock + fi.durDescend;
+    const tEnd = tImpact + fi.durHold;
+    const enter = clamp(fi.t / 0.22, 0, 1);
+    const exit = clamp((tEnd - fi.t) / 0.28, 0, 1);
+    const barAmt = Math.min(enter, exit);
+    const barH = Math.round(44 * uiScale * barAmt);
+
+    if (fi.t < tImpact + 0.35) {
+      const lp = worldToScreen(fi.landX, fi.landY, fi.landZ, frame.camX, frame.camY, frame.zoom);
+      const lx = lp.x * sxScale, ly = lp.y * syScale;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      if (fi.t < tImpact) {
+        const pulse = 0.55 + 0.45 * Math.sin(fi.t * 28);
+        const rx = (28 + (fi.t < fi.durLock ? (1 - fi.t / fi.durLock) * 44 : 4)) * frame.zoom * sxScale;
+        const ry = rx * SIN_E;
+        ctx.strokeStyle = `rgba(110, 232, 255, ${(0.85 * pulse).toFixed(3)})`;
+        ctx.lineWidth = Math.max(2, 2.8 * uiScale);
+        ctx.beginPath(); ctx.ellipse(lx, ly, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.65 * pulse).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, 1.4 * uiScale);
+        ctx.beginPath(); ctx.ellipse(lx, ly, rx * 0.55, ry * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
+        const beamW = (fi.t < fi.durLock ? 10 : 28) * uiScale * (0.85 + 0.15 * Math.sin(fi.t * 42));
+        const grad = ctx.createLinearGradient(lx - beamW, 0, lx + beamW, 0);
+        grad.addColorStop(0, 'rgba(52, 196, 255, 0)');
+        grad.addColorStop(0.5, fi.t < fi.durLock ? 'rgba(130, 238, 255, 0.36)' : 'rgba(220, 250, 255, 0.65)');
+        grad.addColorStop(1, 'rgba(52, 196, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(lx - beamW, 0, beamW * 2, ly);
+      } else {
+        const flA = clamp(1 - (fi.t - tImpact) / 0.35, 0, 1);
+        const rad = (75 + (fi.t - tImpact) * 380) * uiScale;
+        const rg = ctx.createRadialGradient(lx, ly, 4, lx, ly, rad);
+        rg.addColorStop(0, `rgba(255, 255, 255, ${(flA * 0.85).toFixed(3)})`);
+        rg.addColorStop(0.4, `rgba(92, 224, 255, ${(flA * 0.52).toFixed(3)})`);
+        rg.addColorStop(1, 'rgba(52, 180, 255, 0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath(); ctx.arc(lx, ly, rad, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (barH > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(4, 7, 12, 0.94)';
+      ctx.fillRect(0, 0, viewCssW, barH);
+      ctx.fillRect(0, viewCssH - barH, viewCssW, barH);
+      ctx.fillStyle = 'rgba(110, 218, 255, 0.68)';
+      ctx.fillRect(0, barH - 2, viewCssW, 2);
+      ctx.fillRect(0, viewCssH - barH, viewCssW, 2);
+      if (barAmt > 0.45) {
+        ctx.globalAlpha = clamp((barAmt - 0.45) / 0.45, 0, 1);
+        ctx.font = `900 ${Math.max(11, Math.round(16 * uiScale))}px Consolas, "Microsoft JhengHei", sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#9cd8ff';
+        ctx.fillText('⚠ METEOR INTERCEPT // ZGMF-X10A 自由鋼彈 降臨', 18 * uiScale, barH * 0.5);
+      }
+      ctx.restore();
+    }
+  }
+
   // Touch buttons sit above the compact cockpit. Keep wave info in the bottom row.
   if (touchHudMode) {
     drawBattleCockpit(touchCoreWidth, null, [
@@ -10062,7 +11517,7 @@ function drawHud(frame) {
     slot3 = {
       id: k3Tag,
       name: b3.short,
-      art: 'whip',
+      art: getWeaponArtKey(unit, 3, mech.specialWeapon),
       valMain: whipReady ? '100%' : `${mech.whipCooldown.toFixed(1)}s`,
       valSub: '',
       ratio: whipRatio,
@@ -10076,7 +11531,7 @@ function drawHud(frame) {
     slot3 = {
       id: k3Tag,
       name: b3.short,
-      art: 'beam_saber',
+      art: getWeaponArtKey(unit, 3, mech.specialWeapon),
       valMain: rushReady ? 'READY' : `${mech.rushCooldown.toFixed(1)}s`,
       valSub: '',
       ratio: rushRatio,
@@ -10123,17 +11578,64 @@ function drawHud(frame) {
     };
   }
 
-  // Slot 4: Disabled for 3-weapon SD units
-  const slot4 = {
-    id: k4Tag,
-    name: '—',
-    art: getWeaponArtKey(unit, 4, mech.specialWeapon),
-    valMain: '—',
-    valSub: '',
-    ratio: 0,
-    active: false,
-    dim: true,
-  };
+  // Slot 4: Built-in Weapon 4 ([Q]) OR blank placeholder slot for units without W4
+  const b4 = unit.builtin4;
+  let slot4;
+  if (b4?.weapon === 'fatum') {
+    const fAct = Boolean(activeFatum);
+    const fRdy = !fAct && mech.fatumCooldown <= 0.01;
+    const fRat = fAct
+      ? clamp(mech.fatumActiveTimer / Math.max(0.1, b4.duration || 6.0), 0, 1)
+      : (1.0 - clamp(mech.fatumCooldown / Math.max(0.1, mech.fatumMaxCd || 10.5), 0, 1));
+    slot4 = {
+      id: k4Tag,
+      name: b4.short,
+      art: getWeaponArtKey(unit, 4, null),
+      valMain: fAct ? `${mech.fatumActiveTimer.toFixed(1)}s` : (fRdy ? 'READY' : `${mech.fatumCooldown.toFixed(1)}s`),
+      valSub: '',
+      ratio: fRat,
+      active: fAct,
+    };
+  } else if (b4?.weapon === 'funnel') {
+    const fAct = mech.funnelActiveTimer > 0 || activeFunnels.length > 0;
+    const fRdy = !fAct && mech.funnelCooldown <= 0.01;
+    const fRat = fAct
+      ? clamp(mech.funnelActiveTimer / Math.max(0.1, b4.duration || 10.0), 0, 1)
+      : (1.0 - clamp(mech.funnelCooldown / Math.max(0.1, mech.funnelMaxCd || 12.0), 0, 1));
+    slot4 = {
+      id: k4Tag,
+      name: b4.short,
+      art: getWeaponArtKey(unit, 4, null),
+      valMain: fAct ? `${mech.funnelActiveTimer.toFixed(1)}s` : (fRdy ? 'READY' : `${mech.funnelCooldown.toFixed(1)}s`),
+      valSub: '',
+      ratio: fRat,
+      active: fAct,
+    };
+  } else if (b4) {
+    const r4 = mech.w4Ammo > 0 && mech.w4ReloadTimer <= 0;
+    const cd4 = Math.max(2.5, (b4.cd || 6.8) * mech.missileCdMult);
+    slot4 = {
+      id: k4Tag,
+      name: b4.short,
+      art: getWeaponArtKey(unit, 4, null),
+      valMain: r4 ? (b4.twin ? `2×${mech.w4Ammo}` : String(mech.w4Ammo).padStart(2, '0')) : `${mech.w4ReloadTimer.toFixed(1)}s`,
+      valSub: '',
+      ratio: r4 ? (mech.w4Ammo / Math.max(1, mech.w4MaxAmmo)) : (1.0 - clamp(mech.w4ReloadTimer / cd4, 0, 1)),
+      active: mech.shoot4AnimTimer > 0,
+    };
+  } else {
+    slot4 = {
+      id: k4Tag,
+      name: '',
+      art: null,
+      valMain: '',
+      valSub: '',
+      ratio: 0,
+      active: false,
+      dim: true,
+      empty: true,
+    };
+  }
 
   drawBattleCockpit(desktopCoreWidth, [slot1, slot2, slot3, slot4]);
 
@@ -10195,13 +11697,15 @@ function dispatchPcBoundInput(code, map) {
     }
   } else if (code === map.sub) {
     const u = getActiveUnit();
-    if (!u.noSubWeapon && mech.hitstunTimer <= 0 && mech.paralysisTimer <= 0) {
+    if (u.builtin4) {
+      fireWeapon4();
+    } else if (!u.noSubWeapon && mech.hitstunTimer <= 0 && mech.paralysisTimer <= 0) {
       if (u.vulcan || u.tripleGunSub) triggerAutoSubBurst();
       else if (u.scatterBeamSub) fireScatteringBeam();
       else if (u.sturmFaustSub) fireSturmFaust();
       else fireMissilePods();
     }
-  } else if (code === map.heavy) {
+  } else if (code === map.heavy || (map === kmMap && code === 'KeyE' && !Object.values(map).includes('KeyE'))) {
     state.lastSkill23Time = state.time;
     if (mech.hitstunTimer <= 0 && mech.paralysisTimer <= 0) {
       const unit = getActiveUnit();
@@ -10727,7 +12231,7 @@ function loop(now) {
       const meshLabel = activeHero
         ? `SD GLB TRIS: ${activeHero.totalTris.toLocaleString()}`
         : 'SD GLB: LOADING...';
-      perfEl.textContent = `FPS: ${fps} | FBO: ${FBO_W}×${FBO_H}${isMobilePerfMode() ? ' (MOBILE)' : ''}${state.gamepadActive ? ' [GP]' : ''} | ${meshLabel} | GRASS: ${getActiveGrassCount().toLocaleString()} | FX: ${particles.length}`;
+      perfEl.textContent = `FPS: ${fps} | FBO: ${FBO_W}×${FBO_H} (${state.quality === 'hd' ? 'HD 2.5' : 'STD 2.0'})${isMobilePerfMode() ? ' (MOBILE)' : ''}${state.gamepadActive ? ' [GP]' : ''} | ${meshLabel} | GRASS: ${getActiveGrassCount().toLocaleString()} | FX: ${particles.length}`;
     }
   }
 
@@ -10800,19 +12304,25 @@ function previewMotion(id, x, y, angle) {
   const time = state.hangarAction === 'attack' ? Math.max(0, state.time - state.hangarAttackStart) : state.time;
   const w = state.hangarWeapon;
   const a = state.hangarAction;
-  const input = { entityKey: 'hangar_' + id, time, animTime: state.time, x, y, legYaw: angle, aimYaw: angle, hangarAttack: a === 'attack' };
+  const input = { entityKey: 'hangar_' + id, time, animTime: state.time, x, y, legYaw: angle, aimYaw: angle, hangarAttack: a === 'attack', shootSeq: state.hangarAttackSeq };
 
   if(id.startsWith('ref_')){
     input.spray=w==='spray';
     input.live=true;
     if(w==='rifle'||w==='spray')input.template=2;
   }
-  if (id === 'O16022' || PLAYABLE_UNITS[id]?.builtin3?.weapon === 'funnel') {
+  if (id === 'O16022' || PLAYABLE_UNITS[id]?.builtin3?.weapon === 'funnel' || PLAYABLE_UNITS[id]?.builtin4?.weapon === 'funnel') {
     input.funnelsDeployed = hangarFunnels.length > 0;
+  }
+  if (id === 'O15071' || PLAYABLE_UNITS[id]?.builtin4?.weapon === 'fatum') {
+    input.fatumDeployed = Boolean(hangarFatum);
   }
   // 1. Apply Selected Weapon
   if (w === 'melee') {
     input.weapon = 2;
+  } else if (w === 'w4') {
+    input.weapon = 4;
+    if (a === 'attack') input.shoot4Timer = 0.5;
   } else if (w === 'special') {
     input.weapon = 3;
     if (a === 'attack') {
@@ -10883,10 +12393,12 @@ function previewMotion(id, x, y, angle) {
 
 function enemyMotion(t){
   const effFlash=(t.stunImmuneTimer||0)>0?Math.max(t.hitFlash||0,.42+.24*Math.sin(state.time*26)):(t.hitFlash||0);
+  const floorZ = isSpaceMap() ? 12 : sampleStageTerrainZ(t.x, t.y);
   return {
     entityKey: 'enemy_' + t.id,
     x:t.x,y:t.y,z:t.z,vx:t.vx||0,vy:t.vy||0,legYaw:t.legYaw,aimYaw:t.aimYaw,time:state.time,
     stride:t.stride,speed:Math.hypot(t.vx,t.vy),dash:clamp(t.evadeTimer*12,0,1),
+    air:clamp((t.z - floorZ) / 18, 0, 1),
     recoil:t.gatlingRecoil||0,impact:t.footImpact||0,hitFlash:effFlash,
     shoot1Timer: (t.gatlingRecoil || 0) > 0.15 ? 0.35 : 0,
     shoot3Timer: (t.cannonTime || 0) > 0 ? 0.45 : 0,

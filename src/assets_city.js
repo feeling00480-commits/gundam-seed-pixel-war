@@ -388,3 +388,446 @@ export function buildRuinedStructures() {
     watchTower: watchTower.bake(scale),
   };
 }
+
+// ======================== AFRICAN DESERT NATIVE PIXEL MAP & VOXELS ========================
+export function generateDesertMap() {
+  const W = WORLD_W;
+  const H = WORLD_H;
+  const albedo = new Uint8Array(W * H * 4);
+  const masks = new Uint8Array(W * H * 4);
+
+  const rockPatches = [
+    { x: 470, y: 470, rx: 145, ry: 95, rot: 0.22 },
+    { x: 1085, y: 495, rx: 155, ry: 92, rot: -0.26 },
+    { x: 485, y: 1065, rx: 150, ry: 98, rot: -0.18 },
+    { x: 1065, y: 1055, rx: 145, ry: 105, rot: 0.30 },
+    { x: 768, y: 768, rx: 120, ry: 72, rot: 0.08 },
+    { x: 260, y: 775, rx: 110, ry: 130, rot: -0.12 },
+    { x: 1275, y: 765, rx: 110, ry: 130, rot: 0.14 },
+  ];
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = y * W + x;
+      const o = idx * 4;
+
+      const nLarge = fbm2D(x * 0.0065 + 4.1, y * 0.0065 + 9.2, 3);
+      const nMed = fbm2D(x * 0.028 + 17.5, y * 0.028 + 3.8, 2);
+      const nFine = fbm2D(x * 0.14 + 21.3, y * 0.14 + 13.7, 1);
+
+      // Gentle wind-blown Sahara sand dune ripples (smooth warm contrast, zero harsh black-yellow striping)
+      const duneWave = Math.sin(x * 0.011 + y * 0.006 + nLarge * 4.4) * 0.5 + 0.5;
+      const fineRipple = Math.sin(x * 0.085 + y * 0.042 + nMed * 3.1) * 0.5 + 0.5;
+      const sandT = clamp(duneWave * 0.55 + nLarge * 0.28 + fineRipple * 0.17, 0, 1);
+
+      // Warm sunlit gold rgb(206,166,108) -> warm amber trough rgb(156,116,70)
+      let r = 156 + sandT * 50 + (nFine - 0.5) * 14;
+      let g = 116 + sandT * 50 + (nFine - 0.5) * 12;
+      let b = 70 + sandT * 38 + (nFine - 0.5) * 10;
+
+      // Diagonal armored convoy dirt track crossing the basin (spatial landmark)
+      const trackCenterY = H * 0.5 + (x - W * 0.5) * 0.34 + Math.sin(x * 0.0055) * 44;
+      const distTrack = Math.abs(y - trackCenterY);
+      const onTrack = distTrack < 48;
+      if (onTrack) {
+        const edgeFade = 1.0 - smoothstep(26, 48, distTrack);
+        const tread = (Math.abs(distTrack - 16) < 4 || Math.abs(distTrack - 30) < 3.5) ? 0.86 : 1.0;
+        const trR = (162 + (nFine - 0.5) * 12) * tread;
+        const trG = (124 + (nFine - 0.5) * 10) * tread;
+        const trB = (78 + (nFine - 0.5) * 8) * tread;
+        r = r * (1 - edgeFade * 0.72) + trR * (edgeFade * 0.72);
+        g = g * (1 - edgeFade * 0.72) + trG * (edgeFade * 0.72);
+        b = b * (1 - edgeFade * 0.72) + trB * (edgeFade * 0.72);
+      }
+
+      // Exposed sandstone bedrock plateaus
+      let rockAmt = 0;
+      for (let i = 0; i < rockPatches.length; i++) {
+        const p = rockPatches[i];
+        const dx = x - p.x;
+        const dy = y - p.y;
+        const maxR = Math.max(p.rx, p.ry) * 1.3;
+        if (dx > maxR || dx < -maxR || dy > maxR || dy < -maxR) continue;
+        const c = Math.cos(p.rot), s = Math.sin(p.rot);
+        const rx = (dx * c - dy * s) / p.rx;
+        const ry = (dx * s + dy * c) / p.ry;
+        const d = Math.hypot(rx, ry) + (nMed - 0.5) * 0.34;
+        if (d < 0.94) rockAmt = Math.max(rockAmt, 1.0 - smoothstep(0.58, 0.94, d));
+      }
+
+      if (rockAmt > 0.02) {
+        const stoneGrain = (nFine - 0.5) * 18 + (nMed - 0.5) * 14;
+        const crack = Math.abs(fbm2D(x * 0.045 + 1.7, y * 0.045 + 8.3, 2) - 0.5) < 0.018 ? 0.78 : 1.0;
+        const rkR = (142 + stoneGrain) * crack;
+        const rkG = (114 + stoneGrain * 0.85) * crack;
+        const rkB = (84 + stoneGrain * 0.7) * crack;
+        r = r * (1 - rockAmt) + rkR * rockAmt;
+        g = g * (1 - rockAmt) + rkG * rockAmt;
+        b = b * (1 - rockAmt) + rkB * rockAmt;
+      }
+
+      // Sparse sun-dried desert scrub clustered around rock shelves & dry wadis
+      let grassMask = 0;
+      if (!onTrack && rockAmt > 0.08 && rockAmt < 0.65 && nMed > 0.50) {
+        grassMask = smoothstep(0.50, 0.76, nMed) * 0.78;
+      } else if (!onTrack && nLarge < 0.27 && nMed > 0.58) {
+        grassMask = smoothstep(0.58, 0.82, nMed) * 0.52;
+      }
+
+      albedo[o + 0] = clamp(Math.round(r), 0, 255);
+      albedo[o + 1] = clamp(Math.round(g), 0, 255);
+      albedo[o + 2] = clamp(Math.round(b), 0, 255);
+      albedo[o + 3] = 255;
+
+      masks[o + 0] = 0; // No water in African Desert
+      masks[o + 1] = clamp(Math.round(grassMask * 255), 0, 255);
+      masks[o + 2] = 0;
+      masks[o + 3] = onTrack ? 255 : 0;
+    }
+  }
+
+  return {
+    width: W,
+    height: H,
+    albedo,
+    masks,
+    isWater() { return false; },
+    getGrassMask(wx, wy) {
+      const ix = clamp(Math.round(wx), 0, W - 1);
+      const iy = clamp(Math.round(wy), 0, H - 1);
+      return masks[(iy * W + ix) * 4 + 1] / 255;
+    },
+  };
+}
+
+export function buildDesertStructures() {
+  const scale = 1.0;
+
+  // 1. Jumpable Wind-Carved Sandstone Natural Rock Arch (deck at Z = 24)
+  const desertArch = new VoxelGrid();
+  for (const px of [-38, 38]) {
+    desertArch.box(px - 10, -12, 0, px + 10, 12, 22, '#9e754e', MAT.CONCRETE, 0.09);
+    desertArch.box(px - 13, -15, 0, px + 13, 15, 6, '#87603e', MAT.CONCRETE, 0.08);
+    desertArch.box(px - 11, -13, 10, px + 11, 13, 12, '#b5885c', MAT.CONCRETE, 0.07);
+  }
+  desertArch.box(-54, -15, 19, 54, 15, 24, '#aa7e54', MAT.CONCRETE, 0.08);
+  desertArch.box(-50, -13, 24, 50, 13, 25, '#c49666', MAT.CONCRETE, 0.06);
+  desertArch.carveBox(-26, -16, 0, 26, 16, 18);
+  desertArch.box(-52, -16, 22, -24, -13, 26, '#b88b5d', MAT.CONCRETE, 0.07);
+  desertArch.box(22, 13, 22, 50, 16, 26, '#966d48', MAT.CONCRETE, 0.07);
+
+  // 2. Stepped Layered Terracotta-Ochre Sandstone Mesa (flat jumpable top)
+  function buildMesa(seedShift, heightZ = 28) {
+    const g = new VoxelGrid();
+    const rng = createRng(910 + seedShift);
+    const W = 28, D = 22;
+    g.box(-W, -D, 0, W, D, Math.floor(heightZ * 0.35), '#8c6442', MAT.CONCRETE, 0.09);
+    g.box(-W + 3, -D + 3, Math.floor(heightZ * 0.35), W - 3, D - 3, Math.floor(heightZ * 0.68), '#a67950', MAT.CONCRETE, 0.08);
+    g.box(-W + 6, -D + 5, Math.floor(heightZ * 0.68), W - 6, D - 5, heightZ, '#bc8e5e', MAT.CONCRETE, 0.07);
+    // Horizontal sedimentary strata trim
+    g.box(-W + 2, -D + 2, Math.floor(heightZ * 0.45), W - 2, D - 2, Math.floor(heightZ * 0.45) + 1, '#c89b6b', MAT.CONCRETE, 0.05);
+    g.box(-W + 5, -D + 4, Math.floor(heightZ * 0.78), W - 5, D - 4, Math.floor(heightZ * 0.78) + 1, '#845d3c', MAT.CONCRETE, 0.06);
+    // Carve natural wind-eroded notches on opposite corners
+    const cx = rng() > 0.5 ? W - 6 : -W + 2;
+    g.carveBox(cx, D - 5, Math.floor(heightZ * 0.4), cx + 6, D + 2, heightZ + 2);
+    g.box(-W + 8, -D + 7, heightZ, W - 8, D - 7, heightZ, '#cfa374', MAT.CONCRETE, 0.05);
+    return g.bake(scale);
+  }
+
+  // 3. Desert Outpost Bunker (sun-bleached concrete, sandbags & radar dish)
+  const desertBunker = new VoxelGrid();
+  desertBunker.box(-17, -13, 0, 17, 13, 14, '#b8a88d', MAT.CONCRETE, 0.07);
+  desertBunker.box(-19, -15, 12, 19, 15, 16, '#a29278', MAT.CONCRETE, 0.06);
+  desertBunker.carveBox(-11, 10, 7, 11, 15, 11);
+  desertBunker.box(-11, 9, 7, 11, 10, 11, '#1e1b18', MAT.METAL_SPEC);
+  // Sandbag parapet & desert camo netting edge
+  desertBunker.box(-16, -12, 16, 16, -9, 18, '#c7b287', MAT.CONCRETE, 0.08);
+  desertBunker.box(-16, 9, 16, 16, 12, 18, '#c7b287', MAT.CONCRETE, 0.08);
+  desertBunker.box(6, -6, 16, 10, -2, 23, '#5d5345', MAT.METAL_SPEC);
+  desertBunker.box(3, -8, 22, 13, 0, 24, '#8c7e66', MAT.ARMOR_MATTE, 0.05);
+
+  // 4. Eroded Sandstone Ridge / Adobe Ruin Wall
+  const desertWall = new VoxelGrid();
+  desertWall.box(-18, -5, 0, 18, 5, 14, '#b48b60', MAT.CONCRETE, 0.09);
+  desertWall.box(-14, -6, 0, 12, 6, 4, '#9a7148', MAT.CONCRETE, 0.10);
+  desertWall.carveBox(5, -6, 9, 19, 6, 15);
+  desertWall.carveBox(-19, -6, 10, -9, 6, 15);
+  desertWall.box(-12, 0, 14, -12, 0, 16, '#c79e72', MAT.CONCRETE);
+
+  // 5. Half-Buried Rusted Armored Carrier Hulk tilted in sand
+  const desertHulk = new VoxelGrid();
+  desertHulk.angledBox(0, 0, 6.5, 16.5, 8.5, 6.0, 0.12, -0.18, 0.14, '#6b4735', MAT.RUST);
+  desertHulk.angledBox(-2, 0, 11.5, 7.5, 5.5, 2.8, 0.12, -0.18, 0.35, '#4f3a30', MAT.RUST);
+  desertHulk.box(-18, -10, 0, 16, 10, 3, '#b58a5e', MAT.CONCRETE, 0.09); // drifted sand bank
+
+  // 6. Solar Desert Relay Beacon (casts warm amber point light)
+  const desertBeacon = new VoxelGrid();
+  desertBeacon.box(-3, -3, 0, 3, 3, 4, '#8e7e68', MAT.CONCRETE);
+  desertBeacon.box(-1, -1, 4, 1, 1, 27, '#585148', MAT.METAL_SPEC);
+  desertBeacon.box(-6, -2, 18, 6, 2, 20, '#2d4a66', MAT.GLASS); // solar wing
+  desertBeacon.box(-2, -2, 27, 2, 2, 30, '#ffae42', MAT.EMISSIVE_AMBER);
+
+  return {
+    desertArch: desertArch.bake(scale),
+    desertMesaA: buildMesa(17, 28),
+    desertMesaB: buildMesa(43, 22),
+    desertBunker: desertBunker.bake(scale),
+    desertWall: desertWall.bake(scale),
+    desertHulk: desertHulk.bake(scale),
+    desertBeacon: desertBeacon.bake(scale),
+  };
+}
+
+// ======================== ONOGORO ISLAND NATIVE PIXEL MAP & VOXELS ========================
+export function generateOnogoroMap() {
+  const W = WORLD_W;
+  const H = WORLD_H;
+  const albedo = new Uint8Array(W * H * 4);
+  const masks = new Uint8Array(W * H * 4);
+  const waterBool = new Uint8Array(W * H);
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = y * W + x;
+      const o = idx * 4;
+
+      const nLarge = fbm2D(x * 0.0085 + 11.2, y * 0.0085 + 5.7, 3);
+      const nMed = fbm2D(x * 0.036 + 2.4, y * 0.036 + 19.8, 2);
+      const nFine = fbm2D(x * 0.16 + 7.3, y * 0.16 + 3.1, 1);
+
+      const onNorthDock = y < 692;
+      const onWestJetty = x >= 245 && x <= 395 && y >= 688 && y <= 975;
+      const onEastJetty = x >= 1141 && x <= 1291 && y >= 688 && y <= 975;
+      const onJetty = onWestJetty || onEastJetty;
+
+      // Offshore tropical reef island centered at (768, 1145)
+      const idxX = (x - 768) / 185;
+      const idxY = (y - 1145) / 95;
+      const islandDist = Math.hypot(idxX, idxY) + (nMed - 0.5) * 0.28 + (nFine - 0.5) * 0.06;
+      const onIsland = !onNorthDock && islandDist < 0.90;
+      const onIslandBeach = onIsland && islandDist > 0.64;
+
+      const isLand = onNorthDock || onJetty || onIsland;
+      const inWater = !isLand;
+      waterBool[idx] = inWater ? 1 : 0;
+
+      let r = 20, g = 88, b = 128;
+      let grassMask = 0;
+      let onPad = false;
+
+      if (onNorthDock && y < 305 + (nLarge - 0.5) * 28) {
+        // Lush tropical coastal hillside turf at far north
+        const gGrain = (nFine - 0.5) * 18 + (nMed - 0.5) * 16;
+        r = 56 + gGrain * 0.7;
+        g = 104 + gGrain;
+        b = 58 + gGrain * 0.65;
+        grassMask = smoothstep(0.22, 0.58, nLarge * 0.6 + nMed * 0.4);
+      } else if (onNorthDock || onJetty) {
+        // Sunlit Orb concrete naval dock & breakwater jetties
+        const grain = (nFine - 0.5) * 14 + (nLarge - 0.5) * 10;
+        r = 126 + grain;
+        g = 132 + grain;
+        b = 138 + grain;
+        const seam = (x % 28 === 0 || y % 28 === 0);
+        if (seam) { r *= 0.76; g *= 0.77; b *= 0.79; }
+
+        // Painted dark-grey launch pads & tactical lane markings on north dock
+        const onLaunchPad = onNorthDock && y >= 360 && y <= 630 && (
+          Math.abs(x - 768) < 92 || Math.abs(x - 455) < 62 || Math.abs(x - 1081) < 62
+        );
+        if (onLaunchPad) {
+          onPad = true;
+          r = 96 + grain * 0.7;
+          g = 102 + grain * 0.7;
+          b = 110 + grain * 0.7;
+          if (Math.abs(y - 495) < 3 && Math.abs(x - 768) < 76) {
+            r = 212; g = 186; b = 78;
+          }
+          if ((Math.abs(x - 678) < 4 || Math.abs(x - 858) < 4) && (Math.floor(y / 18) % 2 === 0)) {
+            r = 204; g = 210; b = 216;
+          }
+        }
+
+        // Yellow-black hazard warning border strip near seawall edge
+        const onSeawallHazard = (onNorthDock && y >= 670 && y < 682 && !onJetty) ||
+          (onWestJetty && (x <= 257 || x >= 383 || (y >= 956 && y < 967))) ||
+          (onEastJetty && (x <= 1153 || x >= 1279 || (y >= 956 && y < 967)));
+        if (onSeawallHazard) {
+          const stripe = ((Math.floor((x + y) / 10)) % 2) === 0;
+          r = stripe ? 208 : 42;
+          g = stripe ? 168 : 44;
+          b = stripe ? 42 : 48;
+        }
+
+        // Dark wet seawall concrete lip right along the ocean drop
+        const onLip = (onNorthDock && y >= 682 && !onJetty) ||
+          (onWestJetty && (x <= 251 || x >= 389 || y >= 967)) ||
+          (onEastJetty && (x <= 1147 || x >= 1285 || y >= 967));
+        if (onLip) {
+          r = 70 + grain * 0.5;
+          g = 78 + grain * 0.5;
+          b = 86 + grain * 0.5;
+        }
+
+        // Subtle coastal grass tufts along outer northern dock seam
+        if (!onPad && !onSeawallHazard && !onLip && onNorthDock && y < 345 && seam && nMed > 0.45) {
+          grassMask = 0.58;
+        }
+      } else if (onIsland) {
+        if (onIslandBeach) {
+          // Golden sandy beach rim around offshore reef island
+          const sGrain = (nFine - 0.5) * 16 + (nMed - 0.5) * 12;
+          r = 196 + sGrain;
+          g = 178 + sGrain * 0.92;
+          b = 132 + sGrain * 0.78;
+        } else {
+          // Lush green tropical island interior with volcanic rock patches
+          const gGrain = (nFine - 0.5) * 18 + (nLarge - 0.5) * 14;
+          const rockMix = smoothstep(0.60, 0.76, nMed);
+          r = (60 * (1 - rockMix) + 92 * rockMix) + gGrain * 0.7;
+          g = (112 * (1 - rockMix) + 94 * rockMix) + gGrain;
+          b = (58 * (1 - rockMix) + 88 * rockMix) + gGrain * 0.7;
+          grassMask = (1 - rockMix) * smoothstep(0.22, 0.55, nMed);
+        }
+      }
+
+      albedo[o + 0] = clamp(Math.round(r), 0, 255);
+      albedo[o + 1] = clamp(Math.round(g), 0, 255);
+      albedo[o + 2] = clamp(Math.round(b), 0, 255);
+      albedo[o + 3] = 255;
+
+      masks[o + 0] = inWater ? 255 : 0;
+      masks[o + 1] = clamp(Math.round(grassMask * 255), 0, 255);
+      masks[o + 2] = 0;
+      masks[o + 3] = onPad ? 255 : 0;
+    }
+  }
+
+  // Shoreline surf foam + wet coastal concrete/sand border
+  for (let y = 2; y < H - 2; y++) {
+    for (let x = 2; x < W - 2; x++) {
+      const idx = y * W + x;
+      const o = idx * 4;
+      if (waterBool[idx]) {
+        const nearDry =
+          !waterBool[idx - 1] || !waterBool[idx + 1] ||
+          !waterBool[idx - W] || !waterBool[idx + W] ||
+          !waterBool[idx - 2] || !waterBool[idx + 2] ||
+          !waterBool[idx - W * 2] || !waterBool[idx + W * 2];
+        if (nearDry) masks[o + 2] = 255;
+      } else {
+        const nearWet =
+          waterBool[idx - 2] || waterBool[idx + 2] ||
+          waterBool[idx - W * 2] || waterBool[idx + W * 2];
+        if (nearWet) {
+          albedo[o + 0] = Math.round(albedo[o + 0] * 0.72);
+          albedo[o + 1] = Math.round(albedo[o + 1] * 0.76);
+          albedo[o + 2] = Math.round(albedo[o + 2] * 0.80);
+          masks[o + 1] = 0;
+        }
+      }
+    }
+  }
+
+  return {
+    width: W,
+    height: H,
+    albedo,
+    masks,
+    isWater(wx, wy) {
+      const ix = clamp(Math.round(wx), 0, W - 1);
+      const iy = clamp(Math.round(wy), 0, H - 1);
+      return waterBool[iy * W + ix] === 1;
+    },
+    getGrassMask(wx, wy) {
+      const ix = clamp(Math.round(wx), 0, W - 1);
+      const iy = clamp(Math.round(wy), 0, H - 1);
+      return masks[(iy * W + ix) * 4 + 1] / 255;
+    },
+  };
+}
+
+export function buildOnogoroStructures() {
+  const scale = 1.0;
+
+  // 1. Jumpable Orb White-and-Slate Port Gantry / Catwalk Deck (Z = 26)
+  const orbGantry = new VoxelGrid();
+  for (const px of [-36, 36]) {
+    orbGantry.box(px - 6, -10, 0, px + 6, 10, 22, '#4a5460', MAT.METAL_SPEC, 0.05);
+    orbGantry.box(px - 8, -12, 0, px + 8, 12, 4, '#c4ccd4', MAT.CONCRETE, 0.04);
+  }
+  orbGantry.box(-50, -14, 21, 50, 14, 26, '#c8d0d8', MAT.CONCRETE, 0.04);
+  orbGantry.box(-48, -12, 26, 48, 12, 26, '#58626d', MAT.METAL_SPEC, 0.04);
+  orbGantry.box(-48, -14, 26, 48, -13, 29, '#e0a938', MAT.RUST); // safety rail
+  orbGantry.box(-48, 13, 26, 48, 14, 29, '#e0a938', MAT.RUST);
+
+  // 2. Orb Coastal Defense Command Building (sleek white + gunmetal + cyan glass)
+  function buildOrbCommand(heightZ = 32) {
+    const g = new VoxelGrid();
+    const W = 24, D = 20;
+    g.box(-W, -D, 0, W, D, heightZ, '#cdd4dc', MAT.CONCRETE, 0.05);
+    g.box(-W - 1, -D - 1, 0, W + 1, D + 1, 4, '#5a6470', MAT.METAL_SPEC, 0.04);
+    for (let z = 8; z < heightZ - 6; z += 10) {
+      g.box(-W + 4, D - 1, z, W - 4, D + 1, z + 4, '#367599', MAT.GLASS);
+      g.box(-W + 4, -D - 1, z, W - 4, -D + 1, z + 4, '#367599', MAT.GLASS);
+    }
+    g.box(-W + 2, -D + 2, heightZ, W - 2, D - 2, heightZ + 2, '#626c78', MAT.METAL_SPEC, 0.04);
+    g.cylinderZ(6, 0, heightZ + 2, heightZ + 9, 6.0, '#dce2e8', MAT.ARMOR_MATTE); // radar dome
+    g.box(-14, -8, heightZ + 2, -6, 6, heightZ + 7, '#4c5662', MAT.METAL_SPEC);
+    return g.bake(scale);
+  }
+
+  // 3. White-Concrete Coastal Artillery Bunker facing the sea
+  const orbBunker = new VoxelGrid();
+  orbBunker.box(-16, -12, 0, 16, 12, 13, '#c8d0d6', MAT.CONCRETE, 0.06);
+  orbBunker.box(-18, -14, 11, 18, 14, 16, '#dde2e8', MAT.CONCRETE, 0.04);
+  orbBunker.carveBox(-11, 9, 6, 11, 15, 10);
+  orbBunker.box(-11, 8, 6, 11, 9, 10, '#182430', MAT.METAL_SPEC);
+  orbBunker.box(-10, -6, 16, -4, 4, 19, '#4c6578', MAT.METAL_SPEC);
+  orbBunker.box(6, -6, 16, 8, -4, 24, '#3f4b56', MAT.METAL_SPEC);
+
+  // 4. Port Shipping Container
+  function buildOrbContainer(colorHex) {
+    const g = new VoxelGrid();
+    g.box(-18, -8, 0, 18, 8, 15, colorHex, MAT.METAL_SPEC, 0.04);
+    for (let x = -15; x <= 15; x += 4) {
+      g.box(x, -9, 1, x, 9, 14, colorHex, MAT.METAL_SPEC, 0.04);
+    }
+    g.box(-18, -8, 0, -17, -7, 15, '#3b444e', MAT.METAL_SPEC);
+    g.box(17, 7, 0, 18, 8, 15, '#3b444e', MAT.METAL_SPEC);
+    return g.bake(scale);
+  }
+
+  // 5. Dark Wet Basalt Sea Stack / Coastal Reef Rock
+  function buildSeaRock(radius, heightZ) {
+    const g = new VoxelGrid();
+    g.box(-radius, -radius * 0.85, 0, radius, radius * 0.85, Math.floor(heightZ * 0.4), '#303b44', MAT.CONCRETE, 0.12);
+    g.box(-radius + 4, -radius * 0.65, Math.floor(heightZ * 0.4), radius - 4, radius * 0.65, Math.floor(heightZ * 0.78), '#434d56', MAT.CONCRETE, 0.10);
+    g.box(-radius + 8, -radius * 0.45, Math.floor(heightZ * 0.78), radius - 7, radius * 0.45, heightZ, '#566068', MAT.CONCRETE, 0.09);
+    // White salty foam ring skirt right at waterline
+    g.box(-radius - 1, -radius * 0.9, 0, radius + 1, radius * 0.9, 1, '#b8dce6', MAT.CONCRETE, 0.06);
+    // Green coastal moss cap
+    g.box(-radius + 9, -radius * 0.35, heightZ, radius - 9, radius * 0.35, heightZ + 1, '#3d6938', MAT.FOLIAGE, 0.10);
+    return g.bake(scale);
+  }
+
+  // 6. White Naval Dock Floodlight Tower
+  const orbFloodlight = new VoxelGrid();
+  orbFloodlight.box(-2, -2, 0, 2, 2, 5, '#687480', MAT.CONCRETE);
+  orbFloodlight.box(-1, -1, 5, 1, 1, 30, '#ccd4dc', MAT.METAL_SPEC);
+  orbFloodlight.box(-4, -2, 29, 4, 2, 32, '#4c5662', MAT.METAL_SPEC);
+  orbFloodlight.box(-3, 2, 29, 3, 3, 31, '#fff0c2', MAT.EMISSIVE_AMBER);
+
+  return {
+    orbGantry: orbGantry.bake(scale),
+    orbCommandA: buildOrbCommand(32),
+    orbCommandB: buildOrbCommand(24),
+    orbBunker: orbBunker.bake(scale),
+    orbContainerBlue: buildOrbContainer('#32587c'),
+    orbContainerWhite: buildOrbContainer('#b8c2cc'),
+    orbContainerOrange: buildOrbContainer('#b8632e'),
+    seaRockLarge: buildSeaRock(20, 22),
+    seaRockSmall: buildSeaRock(13, 14),
+    orbFloodlight: orbFloodlight.bake(scale),
+  };
+}

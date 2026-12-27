@@ -10,12 +10,13 @@ export let FBO_H = 450;
 
 export function setViewportAspect(aspect, targetFboH = FBO_H) {
   const a = clamp(Number.isFinite(aspect) ? aspect : (16 / 9), 1.15, 2.5);
-  const nextH = Math.max(270, Math.round(targetFboH / 2) * 2);
-  const nextW = Math.max(414, Math.round((nextH * a) / 2) * 2);
-  if (nextW === FBO_W && nextH === FBO_H) return false;
+  const nextH = Math.max(96, Math.min(1080, Math.round(targetFboH / 2) * 2));
+  const nextW = Math.max(128, Math.round((nextH * a) / 2) * 2);
+  const nextLogW = LOGICAL_H * a;
+  if (nextW === FBO_W && nextH === FBO_H && Math.abs(nextLogW - LOGICAL_W) < 1e-4) return false;
   FBO_W = nextW;
   FBO_H = nextH;
-  LOGICAL_W = LOGICAL_H * (FBO_W / FBO_H);
+  LOGICAL_W = nextLogW;
   return true;
 }
 
@@ -28,11 +29,21 @@ export const WORLD_H = 1536;
 //   screenX     =  (X - camX)
 //   screenY_up  = -(Y - camY) * SIN_E + Z * COS_E
 //   depth_away  = -(Y - camY) * COS_E - Z * SIN_E  (smaller = closer to camera = wins GL_LESS)
-export const ELEV_DEG = 39;
-export const ELEV_RAD = (ELEV_DEG * Math.PI) / 180;
-export const COS_E = Math.cos(ELEV_RAD);
-export const SIN_E = Math.sin(ELEV_RAD);
+export let ELEV_DEG = 33;
+export let ELEV_RAD = (ELEV_DEG * Math.PI) / 180;
+export let COS_E = Math.cos(ELEV_RAD);
+export let SIN_E = Math.sin(ELEV_RAD);
 export const DEPTH_SCALE = 1400.0; // maps depth_away safely into [-1, 1]
+
+export function setCameraElevation(deg) {
+  const d = clamp(deg, 18, 45);
+  if (d === ELEV_DEG) return false;
+  ELEV_DEG = d;
+  ELEV_RAD = (ELEV_DEG * Math.PI) / 180;
+  COS_E = Math.cos(ELEV_RAD);
+  SIN_E = Math.sin(ELEV_RAD);
+  return true;
+}
 
 export function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;

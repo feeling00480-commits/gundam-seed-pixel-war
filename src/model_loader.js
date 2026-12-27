@@ -1,6 +1,6 @@
 import { loadScultaGlb } from './glb_loader.js?v=1.9.1';
-import { loadSdUnitRig, loadSdFxMesh } from './rigged_glb.js?v=1.9.1';
-import { PLAYABLE_UNITS, SD_FACTION_POOLS, SD_PRELOAD_IDS } from './data/config.js';
+import { loadSdUnitRig, loadSdFxMesh } from './rigged_glb.js?v=2.3';
+import { PLAYABLE_UNITS, SD_FACTION_POOLS, SD_PRELOAD_IDS, MAP_CONFIGS, getPreloadMooksForMap } from './data/config.js?v=2.2';
 
 const SPACE_CONFIGS = {
   ship_whitebase: { url: './assets/models/ship_whitebase.glb', dyn: ['hatch_main_l', 'hatch_main_r', 'cannon_main', 'shield_l_u', 'shield_l_d', 'shield_r_u', 'shield_r_d', 'mega_l', 'mega_r'] },
@@ -10,7 +10,7 @@ const SPACE_CONFIGS = {
   ship_chibe:     { url: './assets/models/ship_chibe.glb',     dyn: [] },
 };
 
-export function createModelLoader({ renderer, heroModels, spaceModels }) {
+export function createModelLoader({ renderer, heroModels, spaceModels, stageModels = {} }) {
   const gl = renderer.gl;
 
   function uploadGroupedGlb(parsed, dynamicGroups = null) {
@@ -68,6 +68,8 @@ export function createModelLoader({ renderer, heroModels, spaceModels }) {
       }
     });
   }
+
+  // All ground theaters (Heliopolis, African Desert, Onogoro Island) are native pixel-art; keep warship loader only.
 
   // Keep the 5 warship GLBs
   for (const [id, cfg] of Object.entries(SPACE_CONFIGS)) {
@@ -146,6 +148,11 @@ export function createModelLoader({ renderer, heroModels, spaceModels }) {
   }
 
   function ensureTheaterAssets(mapId) {
+    const cfg = MAP_CONFIGS[mapId];
+    if (cfg?.isDesert) {
+      // Preload charred MS wreck models for African Desert
+      return Promise.allSettled(['O16002', 'O15004', 'O16017', 'O16014'].map((wid) => ensureHero(wid)));
+    }
     if (mapId === 'abaoaqu') {
       return Promise.allSettled([
         ensureSpace('ship_whitebase'),
@@ -158,15 +165,24 @@ export function createModelLoader({ renderer, heroModels, spaceModels }) {
     return Promise.resolve([]);
   }
 
-  function ensureBattleAssets({ unitId, faction, isSpace }) {
+  function ensureBattleAssets({ unitId, faction, isSpace, mapId }) {
     const pool = SD_FACTION_POOLS[faction] || SD_FACTION_POOLS.ea;
+    const resolvedMapId = mapId || (isSpace ? 'abaoaqu' : 'ruins');
+    const priorityMooks = getPreloadMooksForMap(faction, resolvedMapId);
     const p1 = Promise.allSettled([
       ensureHero(unitId),
-      ...pool.mooks.map((id) => ensureHero(id)),
+      ...priorityMooks.map((id) => ensureHero(id)),
     ]);
     p1.finally(() => {
+      for (const mId of pool.mooks) ensureHero(mId);
       for (const bId of pool.bosses) ensureHero(bId);
+      for (const eId of (pool.bEscorts || pool.bEscortsZaft || [])) ensureHero(eId);
+      for (const sq of (pool.megaSquads || [])) {
+        if (sq.leader) ensureHero(sq.leader);
+        for (const mid of (sq.members || [])) ensureHero(mid);
+      }
       if (pool.megaBoss) ensureHero(pool.megaBoss);
+      if (pool.freedomIntrudeChance > 0) ensureHero('O15019');
       if (isSpace) ensureTheaterAssets('abaoaqu');
     });
     return p1;

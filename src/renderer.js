@@ -26,8 +26,8 @@ function _cmpParticleDepth(a, b) {
 // Shared GLSL snippet: World-locked 4x4 Bayer dithering, soft highlight compression V = m / (1 + 0.68m),
 // stepped cloud shadow field, and exact oblique orthographic projection.
 const COMMON_GLSL = /* glsl */ `
-const float COS_E = ${COS_E.toFixed(6)};
-const float SIN_E = ${SIN_E.toFixed(6)};
+uniform float uCosE;
+uniform float uSinE;
 const float DEPTH_SCALE = ${DEPTH_SCALE.toFixed(1)};
 
 float bayer4x4(vec2 worldPx) {
@@ -65,8 +65,8 @@ float cloudShadow(vec2 wxy, float time) {
 
 vec4 projectOblique(vec3 wpos, vec2 cam, float zoom, vec2 res) {
   float sx = (wpos.x - cam.x) * zoom;
-  float sy = (-(wpos.y - cam.y) * SIN_E + wpos.z * COS_E) * zoom;
-  float depthAway = (-(wpos.y - cam.y) * COS_E - wpos.z * SIN_E) / DEPTH_SCALE;
+  float sy = (-(wpos.y - cam.y) * uSinE + wpos.z * uCosE) * zoom;
+  float depthAway = (-(wpos.y - cam.y) * uCosE - wpos.z * uSinE) / DEPTH_SCALE;
   return vec4(
     sx / (res.x * 0.5),
     sy / (res.y * 0.5),
@@ -101,7 +101,7 @@ void main() {
     vScreenUv = vUv;
     float sx = ndc.x * (uRes.x * 0.5);
     float sy = ndc.y * (uRes.y * 0.5);
-    vWorldXY = vec2(uCam.x + sx / max(0.25, uZoom), uCam.y - sy / (max(0.25, uZoom) * SIN_E));
+    vWorldXY = vec2(uCam.x + sx / max(0.25, uZoom), uCam.y - sy / (max(0.25, uZoom) * uSinE));
     gl_Position = vec4(ndc, 0.996, 1.0);
   } else {
     vWorldXY = aPos;
@@ -122,6 +122,7 @@ in vec2 vScreenUv;
 
 uniform sampler2D uMapAlbedo;  // RGB albedo, A = concrete wear / height hint
 uniform sampler2D uMapMasks;   // R = waterMask, G = grassMask, B = waterEdgeFoam, A = roadMask
+uniform int uGroundTheme;      // 0 = ruins, 1 = african_desert, 2 = onogoro
 uniform float uTime;
 uniform vec2 uCam;
 uniform int uSpaceMode;
@@ -204,7 +205,7 @@ void main() {
     if (fDist >= 1.0) {
       for (int L = 0; L < 3; L++) {
         float par = (L == 0) ? 0.06 : ((L == 1) ? 0.14 : 0.26);
-        vec2 sp = floor(px + uCam * vec2(par, -par * SIN_E)) + vec2(float(L) * 19.1, float(L) * 31.7);
+        vec2 sp = floor(px + uCam * vec2(par, -par * uSinE)) + vec2(float(L) * 19.1, float(L) * 31.7);
         float h = spaceHash21(sp);
         float thresh = (L == 0) ? 0.99856 : ((L == 1) ? 0.99916 : 0.99955);
         if (h > thresh) {
@@ -248,6 +249,7 @@ void main() {
     col += softCompressLight(dynLight) * 0.24;
     fragColor = vec4(col, 1.0);
     fragGbuf = vec4(0.5, 0.5, 0.0, 0.0);
+    gl_FragDepth = gl_FragCoord.z;
     return;
   }
 
@@ -281,9 +283,9 @@ void main() {
     col = mix(col, vec3(0.08, 0.08, 0.095), ditheredScorch * 0.72);
   }
 
-  // Cloud shadow & directional sunset illumination
+  // Cloud shadow & directional sunlight (softer in African Desert so sand stays luminous & easy on eyes!)
   float cShad = cloudShadow(wxy, uTime);
-  float sunFactor = mix(0.36, 1.0, cShad);
+  float sunFactor = (uGroundTheme == 1) ? mix(0.68, 1.0, cShad) : mix(0.36, 1.0, cShad);
 
   // Contact / cast shadows from mech, drones, buildings
   float objShadow = 0.0;
@@ -319,14 +321,31 @@ void main() {
   vec3 compLight = softCompressLight(dynLight);
 
   if (waterMask > 0.5) {
-    // ============ FLOODED URBAN PUDDLE (strictly inside waterMask) ============
+    // ============ FLOODED URBAN PUDDLE / ONOGORO SUBMERGED SEABED (strictly inside waterMask) ============
+    if (uGroundTheme == 2) {
+      // Onogoro Ocean: render deep turquoise-indigo seabed with animated underwater caustics at depth z = -16
+      // so wading MS units (floor z = -13.5) physically submerge below the Pass 2D ocean surface (z = 0)!
+      float c1 = sin(wxy.x * 0.065 + wxy.y * 0.042 + uTime * 1.9) * cos(wxy.x * 0.041 - wxy.y * 0.073 - uTime * 1.5);
+      float c2 = sin(wxy.x * 0.115 - wxy.y * 0.088 - uTime * 2.4) * cos(wxy.x * 0.078 + wxy.y * 0.105 + uTime * 1.8);
+      float caustic = smoothstep(0.32, 0.90, (c1 * 0.55 + c2 * 0.45) * 0.5 + 0.5);
+      float sandGrain = fract(sin(dot(floor(wxy * 0.5), vec2(12.9898, 78.233))) * 43758.5453);
+      vec3 bedCol = mix(vec3(0.03, 0.14, 0.24), vec3(0.06, 0.24, 0.36), sandGrain * 0.35 + cShad * 0.45);
+      bedCol += vec3(0.08, 0.32, 0.40) * step(bayer * 0.65 + 0.20, caustic * 0.85);
+      bedCol += compLight * vec3(0.65, 0.72, 0.68) * 0.45;
+      bedCol *= (1.0 - objShadStep * 0.45);
+      fragColor = vec4(bedCol, 1.0);
+      fragGbuf = vec4(0.5, 0.5, 0.0, 0.0);
+      gl_FragDepth = clamp(gl_FragCoord.z + 0.5 * 16.0 * uSinE / DEPTH_SCALE, 0.0, 0.9999);
+      return;
+    }
+    gl_FragDepth = gl_FragCoord.z;
     // Deep reflective slate-teal urban puddle reflecting overcast sky & golden sunset horizon
+    vec3 waterCol;
+    float micro = fract(sin(dot(floor(wxy * vec2(0.25, 1.0) + vec2(uTime * 1.4, 0.0)), vec2(12.9898, 78.233))) * 43758.5453);
     float ditherGrad = clamp((vUv.y - 0.32) * 1.5 + (bayer - 0.5) * 0.14, 0.0, 1.0);
     vec3 skyCold = vec3(0.10, 0.15, 0.20);
     vec3 skyWarm = vec3(0.24, 0.21, 0.19);
-    vec3 waterCol = mix(skyCold, skyWarm, ditherGrad * cShad * 0.85);
-    // Fine 1-2px horizontal micro-ripples & subtle golden sunset specular glints
-    float micro = fract(sin(dot(floor(wxy * vec2(0.25, 1.0) + vec2(uTime * 1.4, 0.0)), vec2(12.9898, 78.233))) * 43758.5453);
+    waterCol = mix(skyCold, skyWarm, ditherGrad * cShad * 0.85);
     float glint = step(0.94, micro) * cShad * step(0.35, bayer);
     waterCol = mix(waterCol, uSunColor * 0.72, glint * 0.55);
 
@@ -370,9 +389,13 @@ void main() {
 
     // Shoreline white-cyan foam + ripple crests
     float crest = step(bayer * 0.45 + 0.25, waveSum);
-    float foam = step(0.45, waterEdge) * (0.45 + 0.55 * step(0.35, waveSum));
-    vec3 rippleCol = mix(vec3(0.56, 0.78, 0.84), vec3(0.95, 0.88, 0.74), cShad * 0.55);
-    waterCol = mix(waterCol, rippleCol, clamp(crest * 0.82 + foam * 0.45, 0.0, 0.92));
+    float foam = (uGroundTheme == 2)
+      ? step(0.35, waterEdge) * (0.68 + 0.32 * step(0.45, sin(wxy.x * 0.08 + wxy.y * 0.06 + uTime * 3.0) * 0.5 + 0.5))
+      : step(0.45, waterEdge) * (0.45 + 0.55 * step(0.35, waveSum));
+    vec3 rippleCol = (uGroundTheme == 2)
+      ? vec3(0.80, 0.95, 0.99)
+      : mix(vec3(0.56, 0.78, 0.84), vec3(0.95, 0.88, 0.74), cShad * 0.55);
+    waterCol = mix(waterCol, rippleCol, clamp(crest * 0.82 + foam * (uGroundTheme == 2 ? 0.72 : 0.45), 0.0, 0.94));
 
     // Dynamic firelight reflection on water (amplified warm honey-gold shimmer!)
     float fireSparkle = 0.7 + 0.55 * step(bayer, 0.45 + micro * 0.4);
@@ -397,7 +420,178 @@ void main() {
     lit = floor(lit * 42.0 + bayer * 0.65) / 42.0;
     fragColor = vec4(lit, 1.0);
     fragGbuf = vec4(0.5, 0.5, 0.0, 0.0);
+    gl_FragDepth = gl_FragCoord.z;
   }
+}
+`;
+
+// ======================== 2D. GERSTNER-NORMAL FRESNEL PIXEL OCEAN SURFACE (ONOGORO) ========================
+const OCEAN_VS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+${COMMON_GLSL}
+
+layout(location = 0) in vec2 aPos;
+
+uniform vec2 uCam;
+uniform float uZoom;
+uniform vec2 uRes;
+
+out vec2 vWorldXY;
+out vec2 vUv;
+
+void main() {
+  vWorldXY = aPos;
+  vUv = aPos / vec2(${WORLD_W.toFixed(1)}, ${WORLD_H.toFixed(1)});
+  gl_Position = projectOblique(vec3(aPos.x, aPos.y, 0.0), uCam, uZoom, uRes);
+}
+`;
+
+const OCEAN_FS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+${COMMON_GLSL}
+
+in vec2 vWorldXY;
+in vec2 vUv;
+
+uniform sampler2D uMapMasks;
+uniform float uTime;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform int uLightCount;
+uniform vec4 uLightPosRad[${MAX_LIGHTS}];
+uniform vec4 uLightColInt[${MAX_LIGHTS}];
+uniform int uRippleCount;
+uniform vec4 uRipples[${MAX_RIPPLES}];
+uniform int uShadowCount;
+uniform vec4 uShadows[${MAX_SHADOWS}];
+uniform vec4 uMechDownwash;
+
+layout(location = 0) out vec4 fragColor;
+
+float waveOctave(vec2 p, vec2 dir, float freq, float speed, float t) {
+  return sin(dot(p, dir) * freq + t * speed);
+}
+
+void main() {
+  vec4 masks = texture(uMapMasks, vUv);
+  if (masks.r < 0.5) discard;
+  float waterEdge = masks.b;
+  vec2 wxy = vWorldXY;
+  float bayer = bayer4x4(floor(wxy));
+
+  // 4-octave Gerstner-style swell field + analytical surface normal (dx, dy, 1)
+  vec2 d1 = vec2(0.84, 0.54);
+  vec2 d2 = vec2(-0.56, 0.83);
+  vec2 d3 = vec2(0.32, -0.95);
+  vec2 d4 = vec2(0.95, -0.31);
+
+  float p1 = dot(wxy, d1) * 0.052 + uTime * 2.15;
+  float p2 = dot(wxy, d2) * 0.081 + uTime * 2.75;
+  float p3 = dot(wxy, d3) * 0.138 + uTime * 3.55;
+  float p4 = dot(wxy, d4) * 0.245 + uTime * 4.40;
+
+  float h = sin(p1) * 0.42 + sin(p2) * 0.28 + sin(p3) * 0.18 + sin(p4) * 0.12;
+  float c1 = cos(p1) * 0.42 * 0.052;
+  float c2 = cos(p2) * 0.28 * 0.081;
+  float c3 = cos(p3) * 0.18 * 0.138;
+  float c4 = cos(p4) * 0.12 * 0.245;
+
+  vec2 grad = d1 * c1 + d2 * c2 + d3 * c3 + d4 * c4;
+  vec3 N = normalize(vec3(-grad.x * 16.0, -grad.y * 16.0, 1.0));
+  vec3 V = normalize(vec3(0.0, uCosE, uSinE));
+  vec3 L = normalize(uSunDir);
+
+  // Fresnel sky reflection + subsurface aqua scatter on wave crests
+  float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8);
+  float crestMask = smoothstep(0.18, 0.88, h * 0.5 + 0.5);
+  float sss = pow(max(0.0, dot(V, -L + N * 0.45)), 2.2) * crestMask;
+
+  vec3 deepCobalt = vec3(0.03, 0.19, 0.35);
+  vec3 midTurq = vec3(0.09, 0.44, 0.62);
+  vec3 crestAqua = vec3(0.16, 0.68, 0.74);
+  vec3 skyRefl = vec3(0.58, 0.86, 0.96);
+
+  vec3 col = mix(deepCobalt, midTurq, clamp(crestMask * 0.85 + (bayer - 0.5) * 0.12, 0.0, 1.0));
+  col = mix(col, crestAqua, clamp(sss * 0.75 + smoothstep(0.55, 0.95, h) * 0.45, 0.0, 0.85));
+  col = mix(col, skyRefl, clamp(fresnel * 0.68, 0.0, 0.78));
+
+  // Crisp Blinn-Phong dancing sunlit ocean specular glints
+  vec3 H = normalize(L + V);
+  float specRaw = pow(max(0.0, dot(N, H)), 42.0);
+  float glint = step(bayer * 0.45 + 0.30, specRaw * 1.45);
+  col += mix(uSunColor, vec3(1.0, 0.98, 0.92), 0.55) * glint * 0.62;
+
+  // Whitecap foam on tallest swells + animated shoreline surf along seawall, jetties & reef island
+  float whitecap = step(bayer * 0.5 + 0.42, smoothstep(0.56, 0.96, h + sin(wxy.x * 0.21 + wxy.y * 0.17 + uTime * 2.2) * 0.18));
+  float shoreOsc = 0.58 + 0.42 * sin(wxy.x * 0.075 + wxy.y * 0.055 + uTime * 3.1 + h * 1.8);
+  float shoreFoam = step(0.32, waterEdge) * step(bayer * 0.42 + 0.18, shoreOsc);
+
+  // Live concentric wake ripples from footsteps, plunge splashes, projectiles & explosions
+  float waveSum = 0.0;
+  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+    if (i >= uRippleCount) break;
+    vec4 rp = uRipples[i];
+    vec2 dr = wxy - rp.xy;
+    float maxR = rp.w + 4.0;
+    float d2 = dot(dr, dr);
+    if (d2 < maxR * maxR) {
+      float dist = sqrt(d2);
+      float curR = rp.z * rp.w;
+      float band = abs(dist - curR);
+      float fade = 1.0 - rp.z;
+      if (band < 2.6 && fade > 0.02) waveSum += (1.0 - band / 2.6) * fade;
+      float curR2 = max(0.0, (rp.z - 0.18) * rp.w * 0.85);
+      float band2 = abs(dist - curR2);
+      if (rp.z > 0.18 && band2 < 1.8) waveSum += (1.0 - band2 / 1.8) * fade * 0.68;
+    }
+  }
+  if (uMechDownwash.w > 0.05) {
+    vec2 dm = wxy - uMechDownwash.xy;
+    float dm2 = dot(dm, dm);
+    if (dm2 < 2704.0) {
+      float dMech = sqrt(dm2);
+      float fall = (1.0 - dMech / 52.0) * uMechDownwash.w;
+      float rings = sin(dMech * 0.60 - uTime * 14.0) * 0.5 + 0.5;
+      waveSum += step(0.62, rings) * fall * 1.05;
+    }
+  }
+  float rippleCrest = step(bayer * 0.45 + 0.24, waveSum);
+  vec3 foamCol = vec3(0.84, 0.96, 1.0);
+  col = mix(col, foamCol, clamp(whitecap * 0.55 + shoreFoam * 0.85 + rippleCrest * 0.82, 0.0, 0.95));
+
+  // Soft cast shadows on ocean surface
+  float objShadow = 0.0;
+  for (int i = 0; i < ${MAX_SHADOWS}; i++) {
+    if (i >= uShadowCount) break;
+    vec4 sh = uShadows[i];
+    vec2 castCenter = sh.xy - uSunDir.xy * (max(0.0, sh.w) * 0.42);
+    vec2 rel = (wxy - castCenter) / vec2(sh.z, sh.z * 0.72);
+    float d2 = dot(rel, rel);
+    if (d2 < 1.0) objShadow = max(objShadow, (1.0 - d2) * 0.62);
+  }
+  col *= (1.0 - step(bayer * 0.5 + 0.20, objShadow) * 0.28);
+
+  // Dynamic firelight / beam reflections shimmering across waves
+  vec3 dynLight = vec3(0.0);
+  for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+    if (i >= uLightCount) break;
+    vec3 lpos = uLightPosRad[i].xyz;
+    float lrad = uLightPosRad[i].w * 1.25;
+    vec2 dl = wxy - lpos.xy;
+    float d2 = dot(dl, dl);
+    if (d2 < lrad * lrad) {
+      float att = 1.0 - sqrt(d2) / lrad;
+      dynLight += uLightColInt[i].rgb * (att * att * uLightColInt[i].w);
+    }
+  }
+  col += softCompressLight(dynLight) * vec3(1.12, 0.94, 0.72) * (0.72 + 0.42 * crestMask);
+
+  // Clean quantized pixel ocean palette + translucent alpha so submerged MS legs show underwater!
+  col = floor(clamp(col, 0.0, 1.0) * 32.0 + bayer * 0.45) / 32.0;
+  float alpha = clamp(0.62 + fresnel * 0.16 + whitecap * 0.24 + shoreFoam * 0.28 + rippleCrest * 0.28 + glint * 0.22, 0.60, 0.94);
+  fragColor = vec4(col, alpha);
 }
 `;
 
@@ -496,7 +690,7 @@ void main() {
   }
 
   vec3 N = normalize(vNormal);
-  vec3 V = normalize(vec3(0.0, COS_E, SIN_E)); // camera view vector
+  vec3 V = normalize(vec3(0.0, uCosE, uSinE)); // camera view vector
 
   float cShad = cloudShadow(vWorldPos.xy, uTime);
   float ndl = max(0.0, dot(N, uSunDir));
@@ -654,7 +848,7 @@ void main() {
     return;
   }
 
-  vec3 V = normalize(vec3(0.0, COS_E, SIN_E));
+  vec3 V = normalize(vec3(0.0, uCosE, uSinE));
   float cShad = cloudShadow(vWorldPos.xy, uTime);
   float ndl = max(0.0, dot(N, uSunDir));
 
@@ -746,14 +940,16 @@ void main() {
   col = floor(clamp(col, 0.0, 1.0) * 18.0 + 0.5) / 18.0;
   col = mix(col, vec3(1.0, 0.94, 0.78), uHitFlash);
 
+  float unitMask = vPartId > 0.5 ? 1.0 : 0.0;
   fragColor = vec4(col, 1.0);
-  fragGbuf = vec4(N.x * 0.5 + 0.5, N.y * 0.5 + 0.5, vPartId / 255.0, 1.0);
+  fragGbuf = vec4(N.x * 0.5 + 0.5, N.y * 0.5 + 0.5, vPartId / 255.0, unitMask);
 }
 `;
 
 // ======================== 2C. SKINNED & TEXTURED HERO GLB PASS (MRT 1PX INK + UNIFIED GUNPLA DETAIL + 3D LIGHTING) ========================
 const TEX_MESH_VS = /* glsl */ `#version 300 es
 precision highp float;
+precision highp int;
 ${COMMON_GLSL}
 
 layout(location = 0) in vec3 aPos;
@@ -779,6 +975,7 @@ out vec2 vUv;
 out vec3 vWorldPos;
 out vec3 vLocalPos;
 out vec3 vLocalNorm;
+out vec4 vStageData;
 flat out float vPartId;
 
 void main() {
@@ -810,6 +1007,7 @@ void main() {
     vNormal = normalize(mix(vNormal, uShinRot*localNZup, aWeights.y));
   }
   vUv = aUv;
+  vStageData = aWeights;
   vPartId = aPartId;
   gl_Position = projectOblique(worldPos, uCam, uZoom, uRes);
 }
@@ -817,6 +1015,7 @@ void main() {
 
 const TEX_MESH_FS = /* glsl */ `#version 300 es
 precision highp float;
+precision highp int;
 ${COMMON_GLSL}
 
 in vec3 vNormal;
@@ -824,6 +1023,7 @@ in vec2 vUv;
 in vec3 vWorldPos;
 in vec3 vLocalPos;
 in vec3 vLocalNorm;
+in vec4 vStageData;
 flat in float vPartId;
 
 uniform sampler2D uTex;
@@ -834,6 +1034,8 @@ uniform int uIronGun;
 uniform vec4 uRigTint; // rgb = inspection tint, a = blend amount (0 in gameplay, 0.72 in Hangar Rig-Check!)
 uniform int uForceEmissive;
 uniform float uDetailLevel; // 0.0 for richly painted -Ren models, 0.75..0.95 for flat-shaded models to unify detail density!
+uniform int uSkinned;
+uniform int uStageStyle; // 1 = colony_city, 2 = african_desert, 3 = onogoro
 
 uniform float uTime;
 uniform vec3 uSunDir;
@@ -846,6 +1048,14 @@ uniform int uLightCount;
 uniform vec4 uLightPosRad[${MAX_LIGHTS}];
 uniform vec4 uLightColInt[${MAX_LIGHTS}];
 
+uniform int uShadowCount;
+uniform vec4 uShadows[${MAX_SHADOWS}];
+uniform int uScorchCount;
+uniform vec4 uScorches[${MAX_SCORCHES}];
+uniform int uRippleCount;
+uniform vec4 uRipples[${MAX_RIPPLES}];
+uniform vec4 uMechDownwash;
+
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragGbuf;
 
@@ -857,10 +1067,183 @@ float detHash(vec3 p) {
 
 void main() {
   vec4 tc = texture(uTex, vUv) * uBaseColor;
+  float bayer = bayer4x4(gl_FragCoord.xy);
+
+  // ======== DEDICATED 3D STAGE PASS (uSkinned == 3: Opaque/Blend Stage, uSkinned == 4: Ocean Water) ========
+  if (uSkinned == 3) {
+    if (tc.a < 0.15) discard;
+    vec3 N = normalize(vNormal);
+    vec3 baseCol = tc.rgb * vStageData.rgb;
+    float isFloor = vStageData.a;
+    float ndl = dot(N, uSunDir);
+    float wrap = clamp(ndl * 0.40 + 0.68, 0.50, 1.08);
+
+    if (uStageStyle == 1) {
+      // Colony City: crisp, bright clean streets & readable architecture
+      baseCol = mix(baseCol, baseCol * vec3(1.06, 1.08, 1.12) + vec3(0.04, 0.045, 0.055), isFloor * 0.55);
+    } else if (uStageStyle == 2) {
+      // African Desert: warm golden Sahara harmony (eliminates black-yellow eye strain!)
+      float lum = dot(baseCol, vec3(0.299, 0.587, 0.114));
+      vec3 warmSand = vec3(0.86, 0.72, 0.48) * clamp(0.62 + lum * 0.52, 0.55, 1.12);
+      baseCol = mix(baseCol, warmSand, 0.58);
+      wrap = clamp(ndl * 0.28 + 0.78, 0.64, 1.06);
+    } else if (uStageStyle == 3) {
+      // Onogoro Island: sunlit dock concrete + darker submerged seawall beneath water surface
+      wrap = clamp(ndl * 0.42 + 0.66, 0.50, 1.08);
+      if (vWorldPos.z < -0.5) {
+        baseCol = mix(baseCol * 0.62, vec3(0.06, 0.24, 0.38), clamp(-vWorldPos.z / 26.0, 0.0, 0.68));
+      }
+    }
+
+    // Persistent explosion scorch marks on stage floors
+    if (isFloor > 0.5) {
+      float scorch = 0.0;
+      vec2 wxy = floor(vWorldPos.xy);
+      for (int i = 0; i < ${MAX_SCORCHES}; i++) {
+        if (i >= uScorchCount) break;
+        vec4 sc = uScorches[i];
+        vec2 ds = vWorldPos.xy - sc.xy;
+        float sr = max(1.0, sc.z);
+        float d2 = dot(ds, ds);
+        if (d2 < sr * sr) {
+          float d = sqrt(d2) / sr;
+          float n = fract(sin(dot(floor(wxy * 0.5), vec2(12.9898, 78.233))) * 43758.5453);
+          scorch = max(scorch, (1.0 - d) * sc.w * (0.75 + 0.45 * n));
+        }
+      }
+      if (scorch > 0.01) {
+        float ditheredScorch = step(bayer, clamp(scorch, 0.0, 0.90));
+        baseCol = mix(baseCol, vec3(0.09, 0.085, 0.095), ditheredScorch * 0.68);
+      }
+    }
+
+    // Real-time soft contact / cast shadows from MS units, enemies, and wrecks
+    float objShadow = 0.0;
+    if (vWorldPos.z >= -4.0 && N.z > 0.35) {
+      for (int i = 0; i < ${MAX_SHADOWS}; i++) {
+        if (i >= uShadowCount) break;
+        vec4 sh = uShadows[i];
+        if (sh.w < vWorldPos.z - 2.0) continue;
+        float dz = max(0.0, sh.w - vWorldPos.z);
+        vec2 castCenter = sh.xy - uSunDir.xy * (dz * 0.45);
+        vec2 rel = (vWorldPos.xy - castCenter) / vec2(sh.z, sh.z * 0.72);
+        float d2 = dot(rel, rel);
+        if (d2 < 1.0) {
+          float fall = 1.0 - d2;
+          objShadow = max(objShadow, fall * (0.74 - min(0.36, dz * 0.004)));
+        }
+      }
+    }
+    float objShadStep = step(bayer * 0.50 + 0.16, objShadow);
+    float shadowMult = 1.0 - objShadStep * (uStageStyle == 2 ? 0.36 : 0.46);
+
+    // Dynamic 3D explosion / beam / muzzle lights
+    vec3 dynAcc = vec3(0.0);
+    for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+      if (i >= uLightCount) break;
+      vec3 lpos = uLightPosRad[i].xyz;
+      float lrad = uLightPosRad[i].w;
+      vec3 toL = lpos - vWorldPos;
+      float d2 = dot(toL, toL);
+      if (d2 < lrad * lrad) {
+        float d = sqrt(d2);
+        float att = 1.0 - d / lrad;
+        float lnd = max(0.30, dot(N, toL / max(0.001, d)));
+        dynAcc += uLightColInt[i].rgb * (att * att * uLightColInt[i].w * lnd);
+      }
+    }
+    vec3 compLight = softCompressLight(dynAcc);
+
+    vec3 col = baseCol * wrap * shadowMult;
+    col += baseCol * compLight * 1.10 + compLight * 0.14;
+    fragColor = vec4(clamp(col, 0.0, 1.0), tc.a);
+    fragGbuf = vec4(N.x * 0.5 + 0.5, N.y * 0.5 + 0.5, 0.0, isFloor > 0.5 ? 0.0 : 0.30);
+    return;
+  }
+
+  if (uSkinned == 4) {
+    // Onogoro Translucent Animated Ocean Water Pass (rendered AFTER units so submerged legs show through!)
+    vec2 wxy = vWorldPos.xy;
+    vec2 uvA = vUv + vec2(uTime * 0.018, uTime * 0.011);
+    vec2 uvB = vUv * 1.35 + vec2(-uTime * 0.014, uTime * 0.022);
+    float w1 = sin(wxy.x * 0.055 + wxy.y * 0.032 + uTime * 2.1) * 0.5 + 0.5;
+    float w2 = cos(wxy.x * 0.038 - wxy.y * 0.074 - uTime * 2.8) * 0.5 + 0.5;
+    float wave = w1 * 0.55 + w2 * 0.45;
+    vec3 texBlend = mix(texture(uTex, uvA).rgb, texture(uTex, uvB).rgb, 0.45);
+    vec3 deepSea = vec3(0.08, 0.36, 0.56);
+    vec3 brightSea = vec3(0.18, 0.58, 0.74);
+    vec3 waterCol = mix(deepSea, brightSea, wave * 0.65 + (bayer - 0.5) * 0.10);
+    waterCol = mix(waterCol, texBlend * vec3(0.45, 0.85, 1.02), 0.24);
+
+    // Subtle sunlit specular pixel shimmer
+    float glint = step(0.86, sin(wxy.x * 0.17 + uTime * 3.4) * cos(wxy.y * 0.21 - uTime * 2.9));
+    waterCol += vec3(0.42, 0.56, 0.62) * glint * 0.35;
+
+    // White animated shoreline surf / foam along seawall cliff (y in 684..706)
+    float shoreDist = abs(wxy.y - (690.0 + sin(wxy.x * 0.045 + uTime * 2.6) * 2.4));
+    float foamBand = (wxy.y >= 683.0 && wxy.y <= 708.0)
+      ? clamp(1.0 - shoreDist / 13.0, 0.0, 1.0)
+      : 0.0;
+    float foam = step(bayer * 0.55 + 0.22, foamBand * (0.72 + 0.38 * wave));
+
+    // Live expanding water wake rings from splashes, footsteps & explosions
+    float rippleSum = 0.0;
+    for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+      if (i >= uRippleCount) break;
+      vec4 rp = uRipples[i];
+      vec2 dr = wxy - rp.xy;
+      float maxR = rp.w + 4.0;
+      float d2 = dot(dr, dr);
+      if (d2 < maxR * maxR) {
+        float dist = sqrt(d2);
+        float curR = rp.z * rp.w;
+        float band = abs(dist - curR);
+        float fade = 1.0 - rp.z;
+        if (band < 2.6 && fade > 0.02) rippleSum += (1.0 - band / 2.6) * fade;
+        float curR2 = max(0.0, (rp.z - 0.18) * rp.w * 0.85);
+        float band2 = abs(dist - curR2);
+        if (rp.z > 0.18 && band2 < 1.8) rippleSum += (1.0 - band2 / 1.8) * fade * 0.65;
+      }
+    }
+    if (uMechDownwash.w > 0.05) {
+      vec2 dm = wxy - uMechDownwash.xy;
+      float dm2 = dot(dm, dm);
+      if (dm2 < 2704.0) {
+        float dMech = sqrt(dm2);
+        float fall = (1.0 - dMech / 52.0) * uMechDownwash.w;
+        float rings = sin(dMech * 0.58 - uTime * 13.5) * 0.5 + 0.5;
+        rippleSum += step(0.62, rings) * fall * 0.95;
+      }
+    }
+    float ripple = step(bayer * 0.45 + 0.24, rippleSum);
+
+    vec3 foamCol = vec3(0.84, 0.95, 0.99);
+    waterCol = mix(waterCol, foamCol, clamp(foam * 0.82 + ripple * 0.78, 0.0, 0.92));
+
+    // Dynamic firelight / beam reflections on ocean surface
+    vec3 dynLight = vec3(0.0);
+    for (int i = 0; i < 6; i++) {
+      if (i >= uLightCount) break;
+      vec3 lpos = uLightPosRad[i].xyz;
+      float lrad = uLightPosRad[i].w * 1.15;
+      vec2 dl = wxy - lpos.xy;
+      float d2 = dot(dl, dl);
+      if (d2 < lrad * lrad) {
+        float att = 1.0 - sqrt(d2) / lrad;
+        dynLight += uLightColInt[i].rgb * (att * att * uLightColInt[i].w);
+      }
+    }
+    waterCol += softCompressLight(dynLight) * vec3(1.10, 0.92, 0.70) * 0.85;
+
+    float alpha = clamp(0.62 + foam * 0.28 + ripple * 0.26, 0.58, 0.90);
+    fragColor = vec4(clamp(waterCol, 0.0, 1.0), alpha);
+    fragGbuf = vec4(0.5, 0.5, 0.0, 0.0);
+    return;
+  }
+
   if (tc.a < 0.25) discard;
   vec3 emSample = texture(uEmTex, vUv).rgb;
   vec3 N = normalize(vNormal);
-  float bayer = bayer4x4(gl_FragCoord.xy);
 
   // Bayer-dithered 3D pixel afterimage dissolve (negative alpha on uRigTint; zero conflict with positive Hangar Rig-Check)
   if (uRigTint.a < -0.01) {
@@ -877,7 +1260,7 @@ void main() {
   float minC = min(tc.r, min(tc.g, tc.b));
   bool isEm = (uForceEmissive == 1)
            || (length(emSample) > 0.22)
-           || (maxC > 0.86 && (maxC - minC) > 0.56 && tc.r > 0.80);
+           || (vPartId > 0.5 && maxC > 0.86 && (maxC - minC) > 0.56 && tc.r > 0.80);
 
   if (isEm) {
     float pulse = 0.94 + 0.10 * sin(uTime * 10.0);
@@ -939,7 +1322,7 @@ void main() {
     baseCol += (baseCol * 0.18 + vec3(0.08)) * bevelWear * step(0.45, hCell);
   }
 
-  vec3 V = normalize(vec3(0.0, COS_E, SIN_E));
+  vec3 V = normalize(vec3(0.0, uCosE, uSinE));
   float cShad = cloudShadow(vWorldPos.xy, uTime);
   float ndl = max(0.0, dot(N, uSunDir));
   float dNdl = ndl * mix(0.68, 1.0, cShad) + (bayer - 0.5) * 0.095;
@@ -990,8 +1373,9 @@ void main() {
   col = floor(clamp(col, 0.0, 1.0) * 18.0 + 0.5) / 18.0;
   col = mix(col, vec3(1.0, 0.94, 0.78), uHitFlash);
 
+  float unitMask = vPartId > 0.5 ? 1.0 : 0.0;
   fragColor = vec4(col, 1.0);
-  fragGbuf = vec4(N.x * 0.5 + 0.5, N.y * 0.5 + 0.5, vPartId / 255.0, 1.0);
+  fragGbuf = vec4(N.x * 0.5 + 0.5, N.y * 0.5 + 0.5, vPartId / 255.0, unitMask);
 }
 `;
 
@@ -1129,6 +1513,7 @@ in vec3 vWorldPos;
 in vec2 vBendDir;
 
 uniform float uTime;
+uniform int uGrassTheme; // 0 = ruins emerald, 1 = desert golden scrub, 2 = onogoro tropical green
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uShadowTint;
@@ -1145,11 +1530,20 @@ void main() {
   float bayer = bayer4x4(wpx);
   float cShad = cloudShadow(wpx, uTime);
 
-  // Overcast ruined-city grass palette (grouped in 3-6px tonal clumps so it never turns to mush)
+  // Overcast ruined-city / desert / tropical coastal grass palette
   // Deep mossy emerald root -> vibrant weathered sage-olive mid -> luminous golden-wheat sunset tips
   vec3 rootCol = mix(vec3(0.08, 0.17, 0.13), vec3(0.12, 0.22, 0.15), vClump);
   vec3 midCol  = mix(vec3(0.22, 0.36, 0.21), vec3(0.34, 0.44, 0.23), vClump);
   vec3 tipCol  = mix(vec3(0.54, 0.58, 0.28), vec3(0.80, 0.66, 0.32), vDry);
+  if (uGrassTheme == 1) {
+    rootCol = mix(vec3(0.24, 0.19, 0.10), vec3(0.32, 0.25, 0.14), vClump);
+    midCol  = mix(vec3(0.44, 0.35, 0.18), vec3(0.54, 0.42, 0.22), vClump);
+    tipCol  = mix(vec3(0.68, 0.56, 0.30), vec3(0.80, 0.66, 0.38), vDry);
+  } else if (uGrassTheme == 2) {
+    rootCol = mix(vec3(0.05, 0.18, 0.11), vec3(0.08, 0.24, 0.14), vClump);
+    midCol  = mix(vec3(0.14, 0.39, 0.18), vec3(0.20, 0.46, 0.22), vClump);
+    tipCol  = mix(vec3(0.38, 0.64, 0.26), vec3(0.50, 0.72, 0.30), vDry);
+  }
 
   // When flattened strongly in a downwash vortex, expose darker blue-green underside of blades
   float underside = smoothstep(0.55, 1.15, vBend) * (1.0 - vT * 0.45);
@@ -1320,11 +1714,11 @@ void main() {
       (gD.a > 0.60 && dD < dC - 0.0014);
     if (nearUnit) {
       col = INK_BLACK;
-    } else {
-      // Subtle depth outline for ruined buildings & destructible cover
+    } else if (gC.a > 0.15) {
+      // Subtle depth outline for buildings & destructible cover (NOT floor/terrain gC.a == 0.0!)
       float maxJump = max(max(dL - dC, dR - dC), max(dU - dC, dD - dC));
-      if (maxJump > 0.0042) col *= 0.42;
-      else if (maxJump > 0.0018) col *= 0.78;
+      if (maxJump > 0.0055) col *= 0.52;
+      else if (maxJump > 0.0028) col *= 0.82;
     }
   } else if (gC.a > 0.85) {
     // 2. INNER PART-TO-PART 1px SOLID BLACK INK (between every sub-part of an MS/Tank, strictly 1px thick!)
@@ -1490,7 +1884,8 @@ export class PixelRenderer {
     // 2. Compile shader programs
     this.groundProg = createProgram(gl, GROUND_VS, GROUND_FS);
     this.groundU = getUniforms(gl, this.groundProg, [
-      'uCam', 'uZoom', 'uRes', 'uMapAlbedo', 'uMapMasks', 'uTime', 'uSpaceMode', 'uSpaceFlip',
+      'uCosE', 'uSinE',
+      'uCam', 'uZoom', 'uRes', 'uMapAlbedo', 'uMapMasks', 'uGroundTheme', 'uTime', 'uSpaceMode', 'uSpaceFlip',
       'uSunDir', 'uSunColor', 'uAmbColor', 'uShadowTint',
       'uLightCount', 'uLightPosRad', 'uLightColInt',
       'uRippleCount', 'uRipples', 'uShadowCount', 'uShadows',
@@ -1499,6 +1894,7 @@ export class PixelRenderer {
 
     this.voxelProg = createProgram(gl, VOXEL_VS, VOXEL_FS);
     this.voxelU = getUniforms(gl, this.voxelProg, [
+      'uCosE', 'uSinE',
       'uCam', 'uZoom', 'uRes', 'uObjPos', 'uObjRot', 'uVoxelSize', 'uExplode',
       'uTime', 'uSunDir', 'uSunColor', 'uAmbColor', 'uShadowTint', 'uHitFlash',
       'uLightCount', 'uLightPosRad', 'uLightColInt',
@@ -1506,6 +1902,7 @@ export class PixelRenderer {
 
     this.meshProg = createProgram(gl, MESH_VS, MESH_FS);
     this.meshU = getUniforms(gl, this.meshProg, [
+      'uCosE', 'uSinE',
       'uCam', 'uZoom', 'uRes', 'uObjPos', 'uObjRot', 'uMeshScale',
       'uTime', 'uSunDir', 'uSunColor', 'uAmbColor', 'uShadowTint', 'uHitFlash',
       'uLightCount', 'uLightPosRad', 'uLightColInt',
@@ -1513,22 +1910,32 @@ export class PixelRenderer {
 
     this.texMeshProg = createProgram(gl, TEX_MESH_VS, TEX_MESH_FS);
     this.texMeshU = getUniforms(gl, this.texMeshProg, [
+      'uCosE', 'uSinE',
       'uCam', 'uZoom', 'uRes', 'uObjPos', 'uObjRot', 'uSkinned', 'uShinRot', 'uJoints', 'uNormOff', 'uNormScale',
       'uTex', 'uEmTex', 'uBaseColor', 'uGmShield', 'uIronGun', 'uRigTint', 'uForceEmissive', 'uDetailLevel',
+      'uStageStyle', 'uShadowCount', 'uShadows', 'uScorchCount', 'uScorches', 'uRippleCount', 'uRipples', 'uMechDownwash',
       'uTime', 'uSunDir', 'uSunColor', 'uAmbColor', 'uShadowTint', 'uHitFlash',
       'uLightCount', 'uLightPosRad', 'uLightColInt',
     ]);
 
     this.grassProg = createProgram(gl, GRASS_VS, GRASS_FS);
     this.grassU = getUniforms(gl, this.grassProg, [
-      'uCam', 'uZoom', 'uRes', 'uTime', 'uGrassCull',
+      'uCosE', 'uSinE',
+      'uCam', 'uZoom', 'uRes', 'uTime', 'uGrassCull', 'uGrassTheme',
       'uSunDir', 'uSunColor', 'uShadowTint',
       'uWindCount', 'uWindPosRad', 'uWindParams',
       'uLightCount', 'uLightPosRad', 'uLightColInt',
     ]);
 
+    this.oceanProg = createProgram(gl, OCEAN_VS, OCEAN_FS);
+    this.oceanU = getUniforms(gl, this.oceanProg, [
+      'uCosE', 'uSinE', 'uCam', 'uZoom', 'uRes', 'uTime', 'uMapMasks',
+      'uSunDir', 'uSunColor', 'uLightCount', 'uLightPosRad', 'uLightColInt',
+      'uRippleCount', 'uRipples', 'uShadowCount', 'uShadows', 'uMechDownwash',
+    ]);
+
     this.vfxProg = createProgram(gl, VFX_VS, VFX_FS);
-    this.vfxU = getUniforms(gl, this.vfxProg, ['uCam', 'uZoom', 'uRes', 'uAtlas']);
+    this.vfxU = getUniforms(gl, this.vfxProg, ['uCosE', 'uSinE', 'uCam', 'uZoom', 'uRes', 'uAtlas']);
 
     this.blitProg = createProgram(gl, BLIT_VS, BLIT_FS);
     this.blitU = getUniforms(gl, this.blitProg, ['uScene', 'uDepth', 'uGbuf', 'uTexel', 'uExposure', 'uVignetteTint']);
@@ -1620,7 +2027,7 @@ export class PixelRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
-  uploadCityTextures(albedoPixels, maskPixels, w, h) {
+  createCityTextures(albedoPixels, maskPixels, w, h) {
     const gl = this.gl;
     const makeTex = (data) => {
       const tex = gl.createTexture();
@@ -1632,8 +2039,22 @@ export class PixelRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       return tex;
     };
-    this.mapAlbedoTex = makeTex(albedoPixels);
-    this.mapMasksTex = makeTex(maskPixels);
+    return { albedoTex: makeTex(albedoPixels), masksTex: makeTex(maskPixels) };
+  }
+
+  setGroundTextures(albedoTex, masksTex) {
+    this.mapAlbedoTex = albedoTex;
+    this.mapMasksTex = masksTex;
+  }
+
+  uploadCityTextures(albedoPixels, maskPixels, w, h) {
+    const gl = this.gl;
+    if (this._ownedMapAlbedoTex) { gl.deleteTexture(this._ownedMapAlbedoTex); this._ownedMapAlbedoTex = null; }
+    if (this._ownedMapMasksTex) { gl.deleteTexture(this._ownedMapMasksTex); this._ownedMapMasksTex = null; }
+    const { albedoTex, masksTex } = this.createCityTextures(albedoPixels, maskPixels, w, h);
+    this._ownedMapAlbedoTex = albedoTex;
+    this._ownedMapMasksTex = masksTex;
+    this.setGroundTextures(albedoTex, masksTex);
   }
 
   uploadVoxelMesh(baked) {
@@ -1684,11 +2105,10 @@ export class PixelRenderer {
     return { vao, isTriMesh: true, vertexCount: parsedPart.vertexCount, triCount: parsedPart.triCount, scale };
   }
 
-  uploadGrassField(bladeData, count) {
+  createGrassVao(bladeData, count) {
     const gl = this.gl;
-    this.grassCount = count;
-    this.grassVao = gl.createVertexArray();
-    gl.bindVertexArray(this.grassVao);
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
 
     const bladeVb = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, bladeVb);
@@ -1706,8 +2126,26 @@ export class PixelRenderer {
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 16);
     gl.vertexAttribDivisor(2, 1);
-
     gl.bindVertexArray(null);
+    return { vao, count, bladeVb, instVb };
+  }
+
+  setGrassVao(vao, count) {
+    this.grassVao = vao;
+    this.grassCount = count;
+  }
+
+  uploadGrassField(bladeData, count) {
+    const gl = this.gl;
+    if (this._ownedGrass) {
+      gl.deleteVertexArray(this._ownedGrass.vao);
+      gl.deleteBuffer(this._ownedGrass.bladeVb);
+      gl.deleteBuffer(this._ownedGrass.instVb);
+      this._ownedGrass = null;
+    }
+    const created = this.createGrassVao(bladeData, count);
+    this._ownedGrass = created;
+    this.setGrassVao(created.vao, created.count);
   }
 
   resizeFbo() {
@@ -1735,6 +2173,8 @@ export class PixelRenderer {
       maxLights = MAX_LIGHTS, maxParticles = MAX_PARTICLES, grassDrawCount = this.grassCount,
       spaceMode = false,
       spaceFlip = false,
+      skipGround = false,
+      groundTheme = 0,
     } = frame;
 
     // Snap camera to exact FBO texel increments for 100% shimmer-free 2D pixel-art stability!
@@ -1814,38 +2254,43 @@ export class PixelRenderer {
     gl.disable(gl.BLEND);
 
     // ----------------- PASS 1: GROUND + FLOODED PUDDLES -----------------
-    gl.useProgram(this.groundProg);
-    const gu = this.groundU;
-    gl.uniform2f(gu.uCam, snapCamX, snapCamY);
-    gl.uniform1f(gu.uZoom, zoom);
-    gl.uniform2f(gu.uRes, LOGICAL_W, LOGICAL_H);
-    gl.uniform1f(gu.uTime, time);
-    gl.uniform1i(gu.uSpaceMode, spaceMode ? 1 : 0);
-    gl.uniform1i(gu.uSpaceFlip, spaceFlip ? 1 : 0);
-    gl.uniform3fv(gu.uSunDir, lighting.sunDir);
-    gl.uniform3fv(gu.uSunColor, lighting.sunColor);
-    gl.uniform3fv(gu.uAmbColor, lighting.ambColor);
-    gl.uniform3fv(gu.uShadowTint, lighting.shadowTint);
-    gl.uniform1i(gu.uLightCount, lightCount);
-    gl.uniform4fv(gu.uLightPosRad, this.lightPosRad);
-    gl.uniform4fv(gu.uLightColInt, this.lightColInt);
-    gl.uniform1i(gu.uRippleCount, rippleCount);
-    gl.uniform4fv(gu.uRipples, this.ripples);
-    gl.uniform1i(gu.uShadowCount, shadowCount);
-    gl.uniform4fv(gu.uShadows, this.shadows);
-    gl.uniform1i(gu.uScorchCount, scorchCount);
-    gl.uniform4fv(gu.uScorches, this.scorches);
-    gl.uniform4f(gu.uMechDownwash, mechDownwash.x, mechDownwash.y, mechDownwash.z, mechDownwash.strength);
+    if (!skipGround) {
+      gl.useProgram(this.groundProg);
+      const gu = this.groundU;
+      gl.uniform1f(gu.uCosE, COS_E);
+      gl.uniform1f(gu.uSinE, SIN_E);
+      gl.uniform2f(gu.uCam, snapCamX, snapCamY);
+      gl.uniform1f(gu.uZoom, zoom);
+      gl.uniform2f(gu.uRes, LOGICAL_W, LOGICAL_H);
+      gl.uniform1f(gu.uTime, time);
+      gl.uniform1i(gu.uSpaceMode, spaceMode ? 1 : 0);
+      gl.uniform1i(gu.uSpaceFlip, spaceFlip ? 1 : 0);
+      gl.uniform1i(gu.uGroundTheme, groundTheme | 0);
+      gl.uniform3fv(gu.uSunDir, lighting.sunDir);
+      gl.uniform3fv(gu.uSunColor, lighting.sunColor);
+      gl.uniform3fv(gu.uAmbColor, lighting.ambColor);
+      gl.uniform3fv(gu.uShadowTint, lighting.shadowTint);
+      gl.uniform1i(gu.uLightCount, lightCount);
+      gl.uniform4fv(gu.uLightPosRad, this.lightPosRad);
+      gl.uniform4fv(gu.uLightColInt, this.lightColInt);
+      gl.uniform1i(gu.uRippleCount, rippleCount);
+      gl.uniform4fv(gu.uRipples, this.ripples);
+      gl.uniform1i(gu.uShadowCount, shadowCount);
+      gl.uniform4fv(gu.uShadows, this.shadows);
+      gl.uniform1i(gu.uScorchCount, scorchCount);
+      gl.uniform4fv(gu.uScorches, this.scorches);
+      gl.uniform4f(gu.uMechDownwash, mechDownwash.x, mechDownwash.y, mechDownwash.z, mechDownwash.strength);
 
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.mapAlbedoTex);
-    gl.uniform1i(gu.uMapAlbedo, 0);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.mapMasksTex);
-    gl.uniform1i(gu.uMapMasks, 1);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.mapAlbedoTex);
+      gl.uniform1i(gu.uMapAlbedo, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.mapMasksTex);
+      gl.uniform1i(gu.uMapMasks, 1);
 
-    gl.bindVertexArray(this.groundVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.bindVertexArray(this.groundVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
 
     // ----------------- PASS 2: INSTANCED VOXEL STACKS + SCULTA CAD TRIANGLE MESHES -----------------
     gl.enable(gl.CULL_FACE);
@@ -1854,6 +2299,8 @@ export class PixelRenderer {
     // 2A) Voxel Structures & Props
     gl.useProgram(this.voxelProg);
     const vu = this.voxelU;
+    gl.uniform1f(vu.uCosE, COS_E);
+    gl.uniform1f(vu.uSinE, SIN_E);
     gl.uniform2f(vu.uCam, snapCamX, snapCamY);
     gl.uniform1f(vu.uZoom, zoom);
     gl.uniform2f(vu.uRes, LOGICAL_W, LOGICAL_H);
@@ -1893,6 +2340,8 @@ export class PixelRenderer {
       gl.frontFace(gl.CW);
       gl.useProgram(this.meshProg);
       const mu = this.meshU;
+      gl.uniform1f(mu.uCosE, COS_E);
+      gl.uniform1f(mu.uSinE, SIN_E);
       gl.uniform2f(mu.uCam, snapCamX, snapCamY);
       gl.uniform1f(mu.uZoom, zoom);
       gl.uniform2f(mu.uRes, LOGICAL_W, LOGICAL_H);
@@ -1919,9 +2368,12 @@ export class PixelRenderer {
     gl.disable(gl.CULL_FACE);
 
     // 2C) Skinned & Textured Hero GLB Mobile Suits (GPU Skinning + Articulated Islands + Unified Gunpla Detail!)
+    let hasStageTranslucent = false;
     if (hasTexMeshes) {
       gl.useProgram(this.texMeshProg);
       const tu = this.texMeshU;
+      gl.uniform1f(tu.uCosE, COS_E);
+      gl.uniform1f(tu.uSinE, SIN_E);
       gl.uniform2f(tu.uCam, snapCamX, snapCamY);
       gl.uniform1f(tu.uZoom, zoom);
       gl.uniform2f(tu.uRes, LOGICAL_W, LOGICAL_H);
@@ -1933,6 +2385,13 @@ export class PixelRenderer {
       gl.uniform1i(tu.uLightCount, lightCount);
       gl.uniform4fv(tu.uLightPosRad, this.lightPosRad);
       gl.uniform4fv(tu.uLightColInt, this.lightColInt);
+      gl.uniform1i(tu.uShadowCount, shadowCount);
+      gl.uniform4fv(tu.uShadows, this.shadows);
+      gl.uniform1i(tu.uScorchCount, scorchCount);
+      gl.uniform4fv(tu.uScorches, this.scorches);
+      gl.uniform1i(tu.uRippleCount, rippleCount);
+      gl.uniform4fv(tu.uRipples, this.ripples);
+      gl.uniform4f(tu.uMechDownwash, mechDownwash.x, mechDownwash.y, mechDownwash.z, mechDownwash.strength);
       gl.uniform1i(tu.uTex, 0);
       gl.uniform1i(tu.uEmTex, 1);
 
@@ -1944,9 +2403,11 @@ export class PixelRenderer {
         const d = voxelDraws[i];
         if (!d.mesh || !d.mesh.isTexMesh || !d.mesh.parts || d.mesh.parts.length === 0) continue;
         const m = d.mesh;
+        if (m.isStageBlend || m.isStageWater) { hasStageTranslucent = true; continue; }
         gl.uniform3f(tu.uObjPos, d.x, d.y, d.z);
         gl.uniformMatrix3fv(tu.uObjRot, false, d.rot);
-        gl.uniform1i(tu.uSkinned, m.isSkinned ? 1 : d.shin ? 2 : 0);
+        gl.uniform1i(tu.uSkinned, m.isStage ? 3 : (m.isSkinned ? 1 : d.shin ? 2 : 0));
+        gl.uniform1i(tu.uStageStyle, m.stageStyle || 0);
         if (m.isSkinned) {
           const jm = d.jointMats || m.jointMats;
           gl.uniformMatrix4fv(tu.uJoints, false, jm.length > 56 * 16 ? jm.subarray(0, 56 * 16) : jm);
@@ -1994,6 +2455,100 @@ export class PixelRenderer {
           gl.drawArrays(gl.TRIANGLES, 0, pt.count);
         }
       }
+
+      // 2D) Post-Unit Translucent Stage Glass & Onogoro Animated Ocean Water Pass
+      if (hasStageTranslucent) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        for (let pass = 0; pass < 2; pass++) {
+          const wantWater = pass === 1;
+          for (let i = 0; i < voxelDraws.length; i++) {
+            const d = voxelDraws[i];
+            const m = d.mesh;
+            if (!m || !m.isTexMesh || !m.parts || m.parts.length === 0) continue;
+            if (wantWater ? !m.isStageWater : !m.isStageBlend) continue;
+            gl.uniform3f(tu.uObjPos, d.x, d.y, d.z);
+            gl.uniformMatrix3fv(tu.uObjRot, false, d.rot);
+            gl.uniform1i(tu.uSkinned, wantWater ? 4 : 3);
+            gl.uniform1i(tu.uStageStyle, m.stageStyle || 0);
+            gl.uniform3f(tu.uNormOff, 0, 0, 0);
+            gl.uniform1f(tu.uNormScale, d.voxelSize ?? 1.0);
+            gl.uniform1f(tu.uDetailLevel, 0.0);
+            gl.uniform1f(tu.uHitFlash, 0.0);
+            gl.uniform1i(tu.uGmShield, 0);
+            gl.uniform1i(tu.uIronGun, 0);
+            gl.uniform4f(tu.uRigTint, 0, 0, 0, 0);
+            const parts = m.parts;
+            for (let j = 0; j < parts.length; j++) {
+              const pt = parts[j];
+              gl.uniform4fv(tu.uBaseColor, pt.baseColor);
+              if (lastForceEm !== 0) {
+                gl.uniform1i(tu.uForceEmissive, 0);
+                lastForceEm = 0;
+              }
+              if (lastTex0 !== pt.tex) {
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, pt.tex);
+                lastTex0 = pt.tex;
+              }
+              if (lastTex1 !== pt.emTex) {
+                gl.activeTexture(gl.TEXTURE1);
+                gl.bindTexture(gl.TEXTURE_2D, pt.emTex);
+                lastTex1 = pt.emTex;
+              }
+              if (lastVaoC !== pt.vao) {
+                gl.bindVertexArray(pt.vao);
+                lastVaoC = pt.vao;
+              }
+              gl.drawArrays(gl.TRIANGLES, 0, pt.count);
+            }
+          }
+        }
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      }
+    }
+
+    // ----------------- PASS 2E: ONOGORO TRANSLUCENT GERSTNER-NORMAL PIXEL OCEAN SURFACE (Z = 0) -----------------
+    if (!spaceMode && !skipGround && groundTheme === 2 && this.mapMasksTex) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+
+      gl.useProgram(this.oceanProg);
+      const ou = this.oceanU;
+      gl.uniform1f(ou.uCosE, COS_E);
+      gl.uniform1f(ou.uSinE, SIN_E);
+      gl.uniform2f(ou.uCam, snapCamX, snapCamY);
+      gl.uniform1f(ou.uZoom, zoom);
+      gl.uniform2f(ou.uRes, LOGICAL_W, LOGICAL_H);
+      gl.uniform1f(ou.uTime, time);
+      gl.uniform3fv(ou.uSunDir, lighting.sunDir);
+      gl.uniform3fv(ou.uSunColor, lighting.sunColor);
+      gl.uniform1i(ou.uLightCount, lightCount);
+      gl.uniform4fv(ou.uLightPosRad, this.lightPosRad);
+      gl.uniform4fv(ou.uLightColInt, this.lightColInt);
+      gl.uniform1i(ou.uRippleCount, rippleCount);
+      gl.uniform4fv(ou.uRipples, this.ripples);
+      gl.uniform1i(ou.uShadowCount, shadowCount);
+      gl.uniform4fv(ou.uShadows, this.shadows);
+      gl.uniform4f(ou.uMechDownwash, mechDownwash.x, mechDownwash.y, mechDownwash.z, mechDownwash.strength);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.mapMasksTex);
+      gl.uniform1i(ou.uMapMasks, 0);
+
+      gl.bindVertexArray(this.groundVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     }
 
     // ----------------- PASS 3: DIRECTIONAL GRASS SEA -----------------
@@ -2001,6 +2556,8 @@ export class PixelRenderer {
     if (this.grassVao && activeGrass > 0) {
       gl.useProgram(this.grassProg);
       const gru = this.grassU;
+      gl.uniform1f(gru.uCosE, COS_E);
+      gl.uniform1f(gru.uSinE, SIN_E);
       const invZoom = 1.0 / Math.max(0.5, zoom);
       const gCullX = LOGICAL_W * 0.55 * invZoom + 36.0;
       const gCullY = (LOGICAL_H * 0.55 * invZoom) / SIN_E + 44.0;
@@ -2009,6 +2566,7 @@ export class PixelRenderer {
       gl.uniform2f(gru.uRes, LOGICAL_W, LOGICAL_H);
       gl.uniform1f(gru.uTime, time);
       gl.uniform2f(gru.uGrassCull, gCullX, gCullY);
+      gl.uniform1i(gru.uGrassTheme, groundTheme | 0);
       gl.uniform3fv(gru.uSunDir, lighting.sunDir);
       gl.uniform3fv(gru.uSunColor, lighting.sunColor);
       gl.uniform3fv(gru.uShadowTint, lighting.shadowTint);
@@ -2062,6 +2620,8 @@ export class PixelRenderer {
       gl.depthMask(true);
 
       gl.useProgram(this.vfxProg);
+      gl.uniform1f(this.vfxU.uCosE, COS_E);
+      gl.uniform1f(this.vfxU.uSinE, SIN_E);
       gl.uniform2f(this.vfxU.uCam, snapCamX, snapCamY);
       gl.uniform1f(this.vfxU.uZoom, zoom);
       gl.uniform2f(this.vfxU.uRes, LOGICAL_W, LOGICAL_H);

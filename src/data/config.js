@@ -1,6 +1,12 @@
 import { WORLD_W, WORLD_H } from '../math.js';
-import { SD_UNITS, SD_UNIT_LIST, SD_FACTION_POOLS, SD_PRELOAD_IDS } from './sd_units.js';
-export { SD_UNIT_LIST, SD_FACTION_POOLS, SD_PRELOAD_IDS };
+import {
+  SD_UNITS, SD_UNIT_LIST, SD_FACTION_POOLS, SD_PRELOAD_IDS,
+  ZAFT_LAND_SEA_IDS, pickZaftMookForMap, getZaftBEscortsForMap, getPreloadMooksForMap,
+} from './sd_units.js?v=2.0';
+export {
+  SD_UNIT_LIST, SD_FACTION_POOLS, SD_PRELOAD_IDS,
+  ZAFT_LAND_SEA_IDS, pickZaftMookForMap, getZaftBEscortsForMap, getPreloadMooksForMap,
+};
 
 export function normalize3(v) {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -56,9 +62,9 @@ export const LIGHTING_PRESETS = [
   },
 ];
 
-// Orbital High-Contrast Space Lighting (A Baoa Qu Zero-G & Space Hangar!)
+// Orbital High-Contrast Space Lighting (Jachin Due Zero-G & Space Hangar!)
 export const SPACE_LIGHTING = {
-  name: '阿・巴瓦・庫宇宙',
+  name: '雅金・杜威宙域',
   bg: [0.022, 0.032, 0.068],
   sunDir: normalize3([-0.68, -0.42, 0.60]),
   sunColor: [1.14, 1.08, 1.00],
@@ -68,7 +74,31 @@ export const SPACE_LIGHTING = {
   exposure: 1.08,
 };
 
-// Multi-Theater Map Architecture (Ground Ruins 1.0G vs A Baoa Qu Zero-G Space!)
+// Warm North African Sahara Sunlight (African Desert)
+export const DESERT_LIGHTING = {
+  name: '非洲沙漠',
+  bg: [0.16, 0.12, 0.08],
+  sunDir: normalize3([-0.72, -0.34, 0.60]),
+  sunColor: [1.14, 0.96, 0.68],
+  ambColor: [0.46, 0.39, 0.30],
+  shadowTint: [0.76, 0.66, 0.58],
+  vignetteTint: [0.52, 0.44, 0.34],
+  exposure: 1.06,
+};
+
+// Sunlit Orb Tropical Pacific Coastal Base (Onogoro Island)
+export const COASTAL_LIGHTING = {
+  name: '於能碁呂島',
+  bg: [0.06, 0.14, 0.22],
+  sunDir: normalize3([-0.64, -0.38, 0.66]),
+  sunColor: [1.12, 1.04, 0.88],
+  ambColor: [0.38, 0.48, 0.56],
+  shadowTint: [0.68, 0.80, 0.94],
+  vignetteTint: [0.36, 0.48, 0.58],
+  exposure: 1.06,
+};
+
+// Multi-Theater Native Pixel Map Architecture (Heliopolis City, Jachin Due, African Desert, Onogoro Island)
 export const MAP_CONFIGS = {
   ruins: {
     id: 'ruins',
@@ -78,6 +108,7 @@ export const MAP_CONFIGS = {
     hasGrass: true,
     hasBeamSweep: false,
     enemySupport: null,
+    groundTheme: 0,
   },
   abaoaqu: {
     id: 'abaoaqu',
@@ -87,6 +118,29 @@ export const MAP_CONFIGS = {
     hasGrass: false,
     hasBeamSweep: true,
     enemySupport: null,
+    groundTheme: 0,
+  },
+  african_desert: {
+    id: 'african_desert',
+    spaceMode: false,
+    gravity: 290,
+    hasBuildings: true,
+    hasGrass: true,
+    hasBeamSweep: false,
+    enemySupport: null,
+    isDesert: true,
+    groundTheme: 1,
+  },
+  onogoro: {
+    id: 'onogoro',
+    spaceMode: false,
+    gravity: 290,
+    hasBuildings: true,
+    hasGrass: true,
+    hasBeamSweep: false,
+    enemySupport: null,
+    hasWaterSlow: true,
+    groundTheme: 2,
   },
 };
 
@@ -189,6 +243,7 @@ export const HANGAR_WEAPONS = {
         { key: 'rifle',   label: u.rifleLabel },
         { key: 'melee',   label: u.meleeLabel },
         { key: 'special', label: u.builtin3?.name || '重武裝' },
+        ...(u.builtin4 ? [{ key: 'w4', label: u.builtin4.name }] : []),
       ],
     ])
   ),
@@ -333,12 +388,12 @@ export const RIG_TINTS = {
 };
 
 export const PILOT_COMMS_URLS = {
-  char_intro: './assets/portraits/pilot_char_intro.webp',
-  char_damaged: './assets/portraits/pilot_char_damaged.webp',
-  char_retreat: './assets/portraits/pilot_char_retreat.webp',
-  amuro_intro: './assets/portraits/pilot_amuro_intro.webp',
-  amuro_damaged: './assets/portraits/pilot_amuro_damaged.webp',
-  amuro_retreat: './assets/portraits/pilot_amuro_retreat.webp',
+  kira_intro: './assets/portraits/pilot_kira_intro.webp?v=2.0',
+  kira_damaged: './assets/portraits/pilot_kira_damaged.webp?v=2.0',
+  kira_retreat: './assets/portraits/pilot_kira_damaged.webp?v=2.0',
+  creuset_intro: './assets/portraits/pilot_creuset_intro.webp?v=2.0',
+  creuset_damaged: './assets/portraits/pilot_creuset_damaged.webp?v=2.0',
+  creuset_retreat: './assets/portraits/pilot_creuset_damaged.webp?v=2.0',
 };
 
 // High-detail transparent titanium-silver weapon blueprint icons for V5 Cockpit HUD
@@ -347,36 +402,71 @@ export const HUD_WEAPON_KEYS = [
   'zaku_mg', 'heat_hawk', 'missile_pod', 'shotgun',
   'efsf_mg', 'beam_spray', 'asr', 'heat_saber',
   'whip', 'sturm_faust', 'scatter_beam', 'fist',
+  'railgun', 'beam_cannon', 'boomerang', 'funnel',
 ];
+
+export const HUD_WEAPON_EXT = {
+  railgun: 'svg',
+  beam_cannon: 'svg',
+  boomerang: 'svg',
+  funnel: 'svg',
+};
 
 export function getWeaponArtKey(unit, slotIdx, specialWeapon = null) {
   if (slotIdx === 1) {
-    if (unit.boomerangPrimary) return 'beam_saber';
+    if (unit.missilePrimary) return 'missile_pod';
+    if (unit.boomerangPrimary) return 'boomerang';
+    if (unit.railgunPrimary) return 'railgun';
     if (unit.explosivePrimary) return 'bazooka';
     if (unit.shotgunPellets) return 'shotgun';
-    if (unit.beam) return 'beam_rifle';
+    if (unit.beam) {
+      if (unit.beam.seedCannon || unit.beam.greenCannon) return 'beam_cannon';
+      if (unit.beam.spray) return 'beam_spray';
+      return 'beam_rifle';
+    }
     return unit.faction === 'zaft' ? 'zaku_mg' : 'efsf_mg';
   }
   if (slotIdx === 2) {
     if (unit.builtin2) {
-      const w2 = unit.builtin2.weapon;
-      if (w2 === 'missile') return 'missile_pod';
-      if (w2 === 'bazooka') return 'bazooka';
-      return 'asr';
+      const b2 = unit.builtin2;
+      if (b2.weapon === 'shotgun') return 'shotgun';
+      if (b2.weapon === 'missile') return 'missile_pod';
+      if (b2.weapon === 'bazooka') return 'bazooka';
+      if (b2.railgun) return 'railgun';
+      if (b2.seedCannon || b2.greenCannon || b2.homingBeam || b2.weapon === 'asr') return 'beam_cannon';
+      return 'beam_cannon';
     }
-    if (unit.meleeStyle === 'fist' || unit.meleeStyle === 'claw') return 'fist';
-    if (unit.meleeStyle === 'knife') return 'heat_saber';
+    if (unit.meleeStyle === 'fist') return 'fist';
+    if (unit.meleeStyle === 'claw') {
+      return (unit.isBeamMelee && /光束/.test(unit.meleeLabel || '')) ? 'beam_saber' : 'fist';
+    }
+    if (unit.meleeStyle === 'knife' || unit.isBeamMelee === false) return 'heat_saber';
     return 'beam_saber';
   }
   if (slotIdx === 3) {
-    const w = unit.builtin3?.weapon || specialWeapon;
+    const b3 = unit.builtin3;
+    const w = b3?.weapon || specialWeapon;
     if (w === 'vulcan') return 'vulcan';
-    if (w === 'boomerang' || w === 'rush') return 'beam_saber';
-    if (w === 'funnel') return 'scatter_beam';
+    if (w === 'boomerang') return 'boomerang';
+    if (w === 'rush') return 'beam_saber';
+    if (w === 'funnel') return 'funnel';
+    if (w === 'salvo5') return 'beam_spray';
     if (w === 'whip') return 'whip';
     if (w === 'missile') return 'missile_pod';
     if (w === 'bazooka') return 'bazooka';
-    return 'asr';
+    if (b3?.railgun) return 'railgun';
+    if (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam || w === 'asr') return 'beam_cannon';
+    return 'beam_cannon';
   }
-  return 'missile_pod';
+  if (slotIdx === 4) {
+    const b4 = unit.builtin4;
+    if (!b4) return null;
+    if (b4.weapon === 'funnel' || b4.weapon === 'fatum') return 'funnel';
+    if (b4.weapon === 'salvo5') return 'beam_spray';
+    if (b4.weapon === 'missile') return 'missile_pod';
+    if (b4.weapon === 'bazooka') return 'bazooka';
+    if (b4.railgun) return 'railgun';
+    return 'beam_cannon';
+  }
+  return null;
 }

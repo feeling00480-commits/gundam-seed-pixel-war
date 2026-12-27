@@ -12,12 +12,12 @@ const SAMPLE_MANIFEST = {
 };
 
 const BGM_MANIFEST = {
-  zeon: './assets/audio/bgm_zeon.mp3',
-  efsf: './assets/audio/bgm_efsf.mp3',
-  ea: './assets/audio/bgm_efsf.mp3',
-  orb: './assets/audio/bgm_efsf.mp3',
-  zaft: './assets/audio/bgm_zeon.mp3',
-  gameover: './assets/audio/bgm_gameover.mp3?v=1.5.2',
+  ea: './assets/audio/bgm_ea_invoke.webm',
+  zaft: './assets/audio/bgm_zaft_moment.webm',
+  orb: './assets/audio/bgm_orb_meteor.webm',
+  gameover: './assets/audio/bgm_gameover_find_the_way.webm',
+  efsf: './assets/audio/bgm_ea_invoke.webm',
+  zeon: './assets/audio/bgm_zaft_moment.webm',
 };
 const BGM_VOLUME = 0.16; // Soft background level so combat SFX stays crisp!
 const BGM_GAMEOVER_VOLUME = 0.25; // Matches perceived loudness of battle BGM for soft piano intro
@@ -505,5 +505,19 @@ export class SoundEngine {
       osc.start(t0);
       osc.stop(t0 + 0.05);
     }
+  }
+
+  playTypeTick() {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1650 + (Math.random() - 0.5) * 140, now);
+    g.gain.setValueAtTime(0.028, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.016);
+    osc.connect(g).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.018);
   }
 }
