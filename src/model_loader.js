@@ -1,13 +1,53 @@
 import { loadScultaGlb } from './glb_loader.js?v=1.9.1';
 import { loadSdUnitRig, loadSdFxMesh } from './rigged_glb.js?v=2.3';
-import { PLAYABLE_UNITS, SD_FACTION_POOLS, SD_PRELOAD_IDS, MAP_CONFIGS, getPreloadMooksForMap } from './data/config.js?v=2.3';
+import { PLAYABLE_UNITS, SD_FACTION_POOLS, SD_PRELOAD_IDS, MAP_CONFIGS, getPreloadMooksForMap } from './data/config.js?v=2.5';
 
 const SPACE_CONFIGS = {
-  ship_whitebase: { url: './assets/models/ship_whitebase.glb', dyn: ['hatch_main_l', 'hatch_main_r', 'cannon_main', 'shield_l_u', 'shield_l_d', 'shield_r_u', 'shield_r_d', 'mega_l', 'mega_r'] },
-  ship_salamis:   { url: './assets/models/ship_salamis.glb',   dyn: [] },
-  ship_magellan:  { url: './assets/models/ship_magellan.glb',  dyn: [] },
-  ship_musai:     { url: './assets/models/ship_musai.glb',     dyn: [] },
-  ship_chibe:     { url: './assets/models/ship_chibe.glb',     dyn: [] },
+  ship_archangel: {
+    url: './assets/models/ship_archangel.glb?v=3',
+    dyn: [
+      'gottfried_hatch_lo', 'gottfried_hatch_li', 'gottfried_hatch_ro', 'gottfried_hatch_ri',
+      'gottfried_l', 'gottfried_r', 'gottfried_barrel_l', 'gottfried_barrel_r',
+      'lohengrin_hatch_ld', 'lohengrin_hatch_rd', 'lohengrin_hatch_lu', 'lohengrin_hatch_ru',
+      'lohengrin_l', 'lohengrin_r',
+      'valiant_arm_l', 'valiant_arm_r', 'valiant_l', 'valiant_r',
+      'catapult_hatch_r', 'catapult_rail_rear_r', 'catapult_rail_front_r',
+      'ciws_up', 'ciws_dn',
+      'helldart_shutter_lo', 'helldart_shutter_li', 'helldart_shutter_ro', 'helldart_shutter_ri',
+      'helldart_pod_lo', 'helldart_pod_li', 'helldart_pod_ro', 'helldart_pod_ri',
+    ],
+  },
+  ship_eternal: {
+    url: './assets/models/ship_eternal.glb?v=3',
+    dyn: [
+      'catapult_hatch_l', 'catapult_hatch_r', 'main_cannon', 'main_barrel',
+      'pod_hatch_l', 'pod_hatch_r', 'meteor_arm_l', 'meteor_arm_r', 'meteor_l', 'meteor_r',
+    ],
+  },
+  ship_nazca: {
+    url: './assets/models/ship_nazca.glb?v=3',
+    dyn: [
+      'main_cannon_l', 'main_cannon_r', 'main_barrel_l', 'main_barrel_r',
+      'sub_turret_l', 'sub_turret_r', 'sub_barrel_l', 'sub_barrel_r',
+      'missile_lid_lu', 'missile_lid_ru', 'missile_lid_ld', 'missile_lid_rd',
+      'hangar_door_l', 'hangar_door_r', 'catapult_shuttle',
+    ],
+  },
+  ship_agamemnon: {
+    url: './assets/models/ship_agamemnon.glb?v=3',
+    dyn: [
+      'main_turret_l', 'main_turret_r', 'main_barrel_l', 'main_barrel_r',
+      'catapult_door_l', 'catapult_door_r', 'vls_hatch_l', 'vls_hatch_r', 'ciws_turrets',
+    ],
+  },
+  ship_nelson: {
+    url: './assets/models/ship_nelson.glb?v=3',
+    dyn: [
+      'main_turret_dorsal', 'main_barrel_dorsal', 'main_turret_aft', 'main_barrel_aft',
+      'main_turret_ventral', 'main_barrel_ventral', 'bow_turret', 'bow_barrel',
+      'flank_turrets_l', 'flank_turrets_r',
+    ],
+  },
 };
 
 export function createModelLoader({ renderer, heroModels, spaceModels, stageModels = {} }) {
@@ -155,11 +195,11 @@ export function createModelLoader({ renderer, heroModels, spaceModels, stageMode
     }
     if (mapId === 'abaoaqu') {
       return Promise.allSettled([
-        ensureSpace('ship_whitebase'),
-        ensureSpace('ship_salamis'),
-        ensureSpace('ship_magellan'),
-        ensureSpace('ship_musai'),
-        ensureSpace('ship_chibe'),
+        ensureSpace('ship_archangel'),
+        ensureSpace('ship_eternal'),
+        ensureSpace('ship_nazca'),
+        ensureSpace('ship_agamemnon'),
+        ensureSpace('ship_nelson'),
       ]);
     }
     return Promise.resolve([]);
@@ -184,6 +224,8 @@ export function createModelLoader({ renderer, heroModels, spaceModels, stageMode
       if (pool.megaBoss) ensureHero(pool.megaBoss);
       if (pool.freedomIntrudeChance > 0) {
         for (const intId of ['O15019', 'O15071', 'O15067', 'O15070']) ensureHero(intId);
+        ensureSpace('ship_archangel');
+        ensureSpace('ship_eternal');
       }
       if (isSpace) ensureTheaterAssets('abaoaqu');
     });

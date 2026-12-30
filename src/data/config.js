@@ -185,34 +185,34 @@ export const PLAYABLE_UNITS = SD_UNITS;
 
 const WARSHIP_CATALOG = [
   {
-    id: 'ship_whitebase', faction: 'EARTH FEDERATION · 強襲揚陸艦', color: '#ffd56b',
-    name: 'SCV-70 白色基地', role: '強襲揚陸艦 · 262m', portrait: 'whitebase',
-    desc: '飛馬級二號艦。隱藏式 880mm 主砲與雙側 MEGA 粒子砲。',
+    id: 'ship_archangel', faction: 'THREE SHIPS ALLIANCE · 強襲機動特裝艦', color: '#ffd56b',
+    name: 'LCAM-01XA 大天使號', role: '強襲機動特裝艦 · 420m', portrait: 'archangel',
+    desc: '三艦同盟旗艦。配備戈德菲高能火線砲、羅安格林陽電子破城砲、勇者線性砲與全彈防空彈幕。',
     hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.62, hangarZoom: 1.55,
   },
   {
-    id: 'ship_salamis', faction: 'EARTH FEDERATION · 宇宙巡洋艦', color: '#8fa4e8',
-    name: '薩拉米斯級巡洋艦', role: '宇宙巡洋艦 · 228m', portrait: 'salamis',
-    desc: '宇宙艦隊中堅巡洋艦，配備單管主砲與艦首發射槽。',
-    hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.68, hangarZoom: 1.65,
+    id: 'ship_eternal', faction: 'THREE SHIPS ALLIANCE · MS 專用支援母艦', color: '#ff82b2',
+    name: 'FFMH-Y101 永恆號', role: 'MS 支援母艦 · 300m', portrait: 'eternal',
+    desc: '搭載自由與正義專用 METEOR 流星裝備的粉紅母艦，配備艦首主光束砲與側艙飛彈莢艙。',
+    hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.58, hangarZoom: 1.55,
   },
   {
-    id: 'ship_magellan', faction: 'EARTH FEDERATION · 主力戰艦', color: '#7c9ce0',
-    name: '麥哲倫級戰艦', role: '主力戰艦 · 327m', portrait: 'magellan',
-    desc: '艦隊旗艦級重戰艦，多座雙連裝主砲與四聯推進器。',
-    hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.62, hangarZoom: 1.55,
+    id: 'ship_nazca', faction: 'Z.A.F.T. · 高速驅逐艦', color: '#56d496',
+    name: 'DDMH 納斯卡級', role: '高速驅逐艦 · 255m', portrait: 'nazca',
+    desc: '札夫特高速宇宙驅逐艦，流線三爪艦身搭載重型光束砲、球形 MS 彈射艙與多向飛彈莢艙。',
+    hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.60, hangarZoom: 1.58,
   },
   {
-    id: 'ship_musai', faction: 'Z.A.F.T. · 宇宙輕巡洋艦', color: '#7cd878',
-    name: '姆賽級輕巡洋艦', role: '宇宙輕巡洋艦 · 234m', portrait: 'musai',
-    desc: '主力宇宙輕巡洋艦，附艦首艇與三座階梯式雙連裝 MEGA 砲。',
-    hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.62, hangarZoom: 1.55,
+    id: 'ship_agamemnon', faction: 'EARTH ALLIANCE · 旗艦級宇宙母艦', color: '#7c9ce0',
+    name: '阿伽門農級宇宙母艦', role: '宇宙母艦 · 300m', portrait: 'agamemnon',
+    desc: '地球聯合宇宙艦隊旗艦母艦，配備 Mk.71 雙連裝主砲、艦首 VLS 飛彈艙與八座近防炮。',
+    hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.62, hangarZoom: 1.58,
   },
   {
-    id: 'ship_chibe', faction: 'Z.A.F.T. · 宇宙重巡洋艦', color: '#f06464',
-    name: '契貝級重巡洋艦', role: '宇宙重巡洋艦 · 235m', portrait: 'chibe',
-    desc: '深紅重巡洋艦，雙層艦首機庫與前後三連裝主砲。',
-    hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.62, hangarZoom: 1.55,
+    id: 'ship_nelson', faction: 'EARTH ALLIANCE · 宇宙主力戰艦', color: '#98a8c0',
+    name: '納爾遜級宇宙戰艦', role: '宇宙戰艦 · 250m', portrait: 'nelson',
+    desc: '地球聯合主力宇宙戰艦，配備前／後／腹三座雙連重砲、艦首砲與兩側雙連副砲陣列。',
+    hasPoses: true, isSpaceUnit: true, isShip: true, hideBasicPoses: true, hangarScale: 0.64, hangarZoom: 1.62,
   },
 ];
 
@@ -247,15 +247,36 @@ export const HANGAR_WEAPONS = {
       ],
     ])
   ),
-  ship_whitebase: [
-    { key: 'wb_880',  labelKey: 'hw.wb_880' },
-    { key: 'wb_mega', labelKey: 'hw.wb_mega' },
-    { key: 'wb_all',  labelKey: 'hw.wb_all' },
+  ship_archangel: [
+    { key: 'aa_gott', labelKey: 'hw.aa_gott' },
+    { key: 'aa_loh',  labelKey: 'hw.aa_loh' },
+    { key: 'aa_val',  labelKey: 'hw.aa_val' },
+    { key: 'aa_all',  labelKey: 'hw.aa_all' },
   ],
-  ship_salamis:  [{ key: 'ship_mega', labelKey: 'hw.ship_mega' }],
-  ship_magellan: [{ key: 'ship_mega', labelKey: 'hw.ship_mega' }],
-  ship_musai:    [{ key: 'ship_mega', labelKey: 'hw.ship_mega' }],
-  ship_chibe:    [{ key: 'ship_mega', labelKey: 'hw.ship_mega' }],
+  ship_eternal: [
+    { key: 'et_main',   labelKey: 'hw.et_main' },
+    { key: 'et_meteor', labelKey: 'hw.et_meteor' },
+    { key: 'et_miss',   labelKey: 'hw.et_miss' },
+    { key: 'et_all',    labelKey: 'hw.et_all' },
+  ],
+  ship_nazca: [
+    { key: 'nz_main', labelKey: 'hw.nz_main' },
+    { key: 'nz_sub',  labelKey: 'hw.nz_sub' },
+    { key: 'nz_miss', labelKey: 'hw.nz_miss' },
+    { key: 'nz_all',  labelKey: 'hw.nz_all' },
+  ],
+  ship_agamemnon: [
+    { key: 'ag_main', labelKey: 'hw.ag_main' },
+    { key: 'ag_vls',  labelKey: 'hw.ag_vls' },
+    { key: 'ag_ciws', labelKey: 'hw.ag_ciws' },
+    { key: 'ag_all',  labelKey: 'hw.ag_all' },
+  ],
+  ship_nelson: [
+    { key: 'nl_main', labelKey: 'hw.nl_main' },
+    { key: 'nl_bow',  labelKey: 'hw.nl_bow' },
+    { key: 'nl_miss', labelKey: 'hw.nl_miss' },
+    { key: 'nl_all',  labelKey: 'hw.nl_all' },
+  ],
 };
 
 export const UPGRADE_POOL = [

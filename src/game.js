@@ -24,8 +24,8 @@ import {
   generateRuinedCityMap, buildGrassFieldData, buildRuinedStructures,
   generateDesertMap, generateOnogoroMap, buildDesertStructures, buildOnogoroStructures,
 } from './assets_city.js?v=2.0';
-import { loadPixelPortraits, getPixelPortrait, getPortraitDataUrl } from './portraits.js?v=2.0';
-import { createModelLoader } from './model_loader.js?v=2.6';
+import { loadPixelPortraits, getPixelPortrait, getPortraitDataUrl } from './portraits.js?v=2.5';
+import { createModelLoader } from './model_loader.js?v=2.8';
 import {
   swapRemoveAt, createPool,
   createParticleSlot, resetParticle,
@@ -37,7 +37,7 @@ import {
   createFloatingTextSlot, resetFloatingText,
 } from './pool.js';
 import { SoundEngine } from './audio.js?v=1.8';
-import { t, getLang, setLang } from './i18n.js?v=2.4';
+import { t, getLang, setLang } from './i18n.js?v=2.5';
 const i18nT = t;
 import {
   normalize3, MAP_CX, MAP_CY,
@@ -50,7 +50,7 @@ import {
   UPGRADE_VISUALS, BOSS_META, RIG_TINTS, PILOT_COMMS_URLS,
   HUD_WEAPON_KEYS, HUD_WEAPON_EXT, getWeaponArtKey, SD_FACTION_POOLS,
   pickZaftMookForMap, getZaftBEscortsForMap,
-} from './data/config.js?v=2.3';
+} from './data/config.js?v=2.5';
 import {
   GP_STORAGE_KEY, GP_DEFAULT_MAP, GP_ACTION_ORDER, GP_BTN_LABELS,
   KM_STORAGE_KEY, KM_ACTION_ORDER, KM_DEFAULT_MAP,
@@ -74,7 +74,7 @@ import {
   drawHudLedSlit,
   drawFloatingTexts,
 } from './hud_helpers.js';
-import { drawBossHud } from './boss_hud.js';
+import { drawBossHud } from './boss_hud.js?v=2.5';
 
 window.__bootAlive = true;
 (function () {
@@ -640,11 +640,11 @@ setBootProgress(18, 'WEBGL PIXEL ENGINE ONLINE...');
 
 
 const spaceModels = {
-  ship_whitebase: null,
-  ship_salamis: null,
-  ship_magellan: null,
-  ship_musai: null,
-  ship_chibe: null,
+  ship_archangel: null,
+  ship_eternal: null,
+  ship_nazca: null,
+  ship_agamemnon: null,
+  ship_nelson: null,
 };
 
 // 62 SD SEED + STARGAZER GLBs loaded on demand from assets/models/sd/
@@ -924,6 +924,7 @@ const state = {
   hudBoss: null,
   activeBosses: [],
   freedomIntro: null,
+  tsaIntrudeCount: 0,
 };
 _stateRef = state;
 if (isMobilePerfMode()) resizeViewports();
@@ -986,7 +987,7 @@ let dashGhosts = [];
 let floatingTexts = [];
 let delayedBlasts = [];
 let spaceFleet = [];
-let whiteBaseEvent = null;
+let bossShipEvents = [];
 let spaceBeamSweeps = [];
 let spaceBeamSweepCd = 4.5;
 let hangarShots = [];
@@ -1410,7 +1411,7 @@ function renderHangarSelectors() {
         hangarFatum = null;
         if (w.key !== 'w4' && !(w.key === 'special' && bw === 'funnel')) hangarFunnels = [];
         if (item.isShip) {
-          dur = item.id === 'ship_whitebase' ? 2.4 : 1.9;
+          dur = (w.key === 'aa_loh' || w.key === 'aa_all' || w.key === 'et_meteor' || w.key === 'et_all' || w.key === 'nz_all' || w.key === 'ag_all' || w.key === 'nl_all') ? 2.8 : 2.2;
           budget = 1;
           sfx.playHitClank();
         } else if (w.key === 'melee') {
@@ -2196,60 +2197,91 @@ function spawnFactionBoss(wave) {
     addWindShockwave(boss.x, boss.y, boss.isMegaBoss ? 155 : 118, boss.isMegaBoss ? 2.1 : 1.6, 270);
   }
 
-  // 30% Freedom / Justice (Round 2+: chance of METEOR) third-party intrusion with full-world-freeze sky-drop landing!
-  if ((fpool.freedomIntrudeChance || 0) > 0 && Math.random() < fpool.freedomIntrudeChance) {
-    const isJustice = Math.random() < 0.5;
-    const meteorChance = enc >= 7 ? 0.55 : (enc >= 4 ? 0.40 : 0);
-    const useMeteor = meteorChance > 0 && Math.random() < meteorChance;
-    const intruderId = isJustice ? (useMeteor ? 'O15070' : 'O15071') : (useMeteor ? 'O15067' : 'O15019');
-    const land = findFreedomLandingPos();
-    const fBoss = createBossUnit(`boss_${intruderId}`, wave, land.x, land.y, useMeteor ? 0.92 : 0.80, state.megaBossEncounters, enc, {
-      enemyFaction: 'orb',
-      isMegaBoss: true,
-      isIntruder: true,
+  // Three Ships Alliance intrusion progression:
+  //   Round 1: Freedom/Justice (no METEOR) + Eternal (Space) / Archangel (Ground)
+  //   Round 2–3: Freedom/Justice (chance of METEOR) + Archangel + Eternal
+  //   Round 4+: BOTH Freedom AND Justice (each 50% METEOR) + Archangel + Eternal
+  const activeIntruders = [];
+  if ((fpool.freedomIntrudeChance || 0) > 0 && (isMegaWave || Math.random() < fpool.freedomIntrudeChance)) {
+    state.tsaIntrudeCount++;
+    const r = state.tsaIntrudeCount;
+    let intruderIds;
+    if (r >= 4) {
+      intruderIds = [
+        Math.random() < 0.50 ? 'O15067' : 'O15019', // Freedom (50% METEOR)
+        Math.random() < 0.50 ? 'O15070' : 'O15071', // Justice (50% METEOR)
+      ];
+    } else {
+      const isJustice = Math.random() < 0.5;
+      const meteorChance = r === 1 ? 0 : (r === 2 ? 0.45 : 0.55);
+      const useMeteor = meteorChance > 0 && Math.random() < meteorChance;
+      intruderIds = [isJustice ? (useMeteor ? 'O15070' : 'O15071') : (useMeteor ? 'O15067' : 'O15019')];
+    }
+    const baseLand = findFreedomLandingPos();
+    intruderIds.forEach((intruderId, idx) => {
+      const isJustice = intruderId === 'O15071' || intruderId === 'O15070';
+      const useMeteor = intruderId === 'O15067' || intruderId === 'O15070';
+      const offX = intruderIds.length > 1 ? (idx === 0 ? -52 : 52) : 0;
+      const offY = intruderIds.length > 1 ? (idx === 0 ? -18 : 22) : 0;
+      const lx = clamp(baseLand.x + offX, pb.minX + 60, pb.maxX - 60);
+      const ly = clamp(baseLand.y + offY, pb.minY + 60, pb.maxY - 60);
+      const lz = isSpaceMap() ? 12 : sampleStageTerrainZ(lx, ly);
+      const fBoss = createBossUnit(`boss_${intruderId}`, wave, lx, ly, useMeteor ? 0.92 : 0.80, state.megaBossEncounters, enc, {
+        enemyFaction: 'orb',
+        isMegaBoss: true,
+        isIntruder: true,
+      });
+      fBoss.z = lz + 330;
+      const faceA = Math.atan2(mech.y - ly, mech.x - lx);
+      fBoss.aimYaw = faceA;
+      fBoss.legYaw = faceA;
+      fBoss.evadeTimer = 0.25;
+      modelLoader.ensureHero(intruderId);
+      destructibles.push(fBoss);
+      state.activeBosses.push(fBoss);
+      spawned.push(fBoss);
+      activeIntruders.push({ boss: fBoss, unitId: intruderId, isJustice, useMeteor, landX: lx, landY: ly, landZ: lz, startZ: lz + 330 });
     });
-    fBoss.z = land.z + 330;
-    const faceA = Math.atan2(mech.y - land.y, mech.x - land.x);
-    fBoss.aimYaw = faceA;
-    fBoss.legYaw = faceA;
-    fBoss.evadeTimer = 0.25;
-    modelLoader.ensureHero(intruderId);
-    destructibles.push(fBoss);
-    state.activeBosses.push(fBoss);
-    spawned.push(fBoss);
-    freedomBossRef = fBoss;
-    // Both intruders use ORB's Meteor theme, including their standard loadouts.
+    freedomBossRef = activeIntruders[0].boss;
+    const shipList = r === 1
+      ? (isSpaceMap() ? ['ship_eternal'] : ['ship_archangel'])
+      : ['ship_archangel', 'ship_eternal'];
+    shipList.forEach((sid, idx) => {
+      spawnBossWarship(sid, wave, { flank: idx === 0 ? 'left' : 'right', laneOffset: shipList.length > 1 ? (idx === 0 ? -80 : 85) : 0 });
+    });
     sfx.playBgm('orb');
     hideMegaBossComms();
+    const lead = activeIntruders[0];
     state.freedomIntro = {
-      boss: fBoss,
-      unitId: intruderId,
-      isJustice,
-      useMeteor,
+      boss: lead.boss,
+      extraBosses: activeIntruders.slice(1),
+      unitId: lead.unitId,
+      isJustice: lead.isJustice,
+      useMeteor: lead.useMeteor,
       t: 0,
       durLock: 0.35,
       durDescend: 0.70,
       durHold: 0.95,
-      landX: land.x,
-      landY: land.y,
-      landZ: land.z,
-      startZ: land.z + 330,
+      landX: lead.landX,
+      landY: lead.landY,
+      landZ: lead.landZ,
+      startZ: lead.startZ,
       savedZoom: state.targetZoom,
       ghostCd: 0,
       impactDone: false,
     };
     syncTouchUiVisibility();
-  }
-
-  // Space Mega-Boss Special Event: SCV-70 White Base enters from the flank!
-  if (isMegaWave && isSpaceMap()) {
-    spawnWhiteBaseBossEvent(wave);
+  } else if (state.faction === 'orb' && isMegaWave && isSpaceMap()) {
+    // ORB players still encounter an enemy ace warship on Space mega-waves
+    spawnBossWarship(Math.random() < 0.5 ? 'ship_nazca' : 'ship_agamemnon', wave, { flank: 'left', laneOffset: 0 });
   }
 
   // Stable fallback order for the HUD. Lock changes never reorder the squad.
   state.activeBosses.sort((a, b) => Number(b.isMegaBoss) - Number(a.isMegaBoss));
   state.waveBannerTimer = 3.8;
-  const freedomTag = freedomBossRef ? `  ⚠ ${freedomBossRef.label}亂入！` : '';
+  const freedomTag = activeIntruders.length
+    ? `  ⚠ ${activeIntruders.map((x) => x.boss.label).join(' & ')}亂入！`
+    : '';
   if (squadLabel) {
     state.waveBannerText = t('banner.megaboss_in', { boss: squadLabel }) + freedomTag;
   } else if (megaBossRef) {
@@ -2324,6 +2356,7 @@ function resetRun() {
   state.normalBossesDefeated = 0;
   state.bossEncounterCount = 0;
   state.megaBossEncounters = 0;
+  state.tsaIntrudeCount = 0;
   hideMegaBossComms();
   state.spawnTimer = 2.8;
   state.hudBoss = null;
@@ -2334,7 +2367,7 @@ function resetRun() {
   state.bonusBuffActive = false;
   state.bonusBuffReason = '';
   state.bonusBuffTimer = 0;
-  whiteBaseEvent = null;
+  bossShipEvents = [];
 
   state.waveBannerTimer = 0;
   state.waveBannerText = '';
@@ -2440,9 +2473,9 @@ function resetRun() {
     return mId;
   };
 
-  // Initialize Opposing 3-Ship Battle Lines (5 Warships kept; ea/orb use Magellan/Salamis, zaft uses Chibe/Musai)
+  // Initialize Opposing 3-Ship SEED Battle Lines (EA/ORB: Agamemnon + Nelson×2 | ZAFT: Nazca×3)
   spaceFleet = [];
-  whiteBaseEvent = null;
+  bossShipEvents = [];
   if (inSpace) {
     modelLoader.ensureTheaterAssets('abaoaqu');
     const playerSide = state.faction;
@@ -2450,11 +2483,11 @@ function resetRun() {
     const mkShip = (side, shipClass, homeX, homeY, yaw, phase) => {
       const isZaft = (side === 'zaft');
       const shipId = !isZaft
-        ? (shipClass === 'flagship' ? 'ship_magellan' : 'ship_salamis')
-        : (shipClass === 'flagship' ? 'ship_chibe' : 'ship_musai');
+        ? (shipClass === 'flagship' ? 'ship_agamemnon' : 'ship_nelson')
+        : 'ship_nazca';
       const label = !isZaft
-        ? (shipClass === 'flagship' ? '麥哲倫級旗艦' : '薩拉米斯級巡洋艦')
-        : (shipClass === 'flagship' ? '契貝級旗艦' : '姆賽級巡洋艦');
+        ? (shipClass === 'flagship' ? '阿伽門農級母艦' : '納爾遜級戰艦')
+        : (shipClass === 'flagship' ? '納斯卡級旗艦' : '納斯卡級驅逐艦');
       const isFriendly = (side === playerSide);
       const baseHp = shipClass === 'flagship' ? 2700 : 1400;
       const maxHp = Math.round(baseHp * (isFriendly ? 1.35 : 1.0));
@@ -2463,9 +2496,9 @@ function resetRun() {
         shipId, type: shipId, side, shipClass, label,
         isWarship: true, isEnemy: false, isFriendly,
         x: homeX, y: homeY, z: 14, homeX, homeY, yaw,
-        scale: shipClass === 'flagship' ? 2.95 : 2.65,
+        scale: shipClass === 'flagship' ? 2.85 : (isZaft ? 2.50 : 2.55),
         phase, hp: maxHp, maxHp,
-        radius: shipClass === 'flagship' ? 76 : 58, height: 64,
+        radius: shipClass === 'flagship' ? 76 : 62, height: 66,
         hitFlash: 0, smokeCd: 0,
         fireCd: (isFriendly ? 5.2 : 4.2) + Math.random() * 4.2,
         shellCd: 3.5 + Math.random() * 3.5,
@@ -2706,43 +2739,58 @@ function resetRun() {
   }
 }
 
-function spawnWhiteBaseBossEvent(wave) {
+const BOSS_SHIP_META = {
+  ship_archangel: { label: 'LCAM-01XA 大天使號', portrait: 'archangel', side: 'orb',  scale: 2.80, radius: 78, hpMul: 1.00 },
+  ship_eternal:   { label: 'FFMH-Y101 永恆號',   portrait: 'eternal',   side: 'orb',  scale: 2.75, radius: 74, hpMul: 0.90 },
+  ship_nazca:     { label: 'DDMH 納斯卡級 · 王牌艦', portrait: 'nazca', side: 'zaft', scale: 2.75, radius: 74, hpMul: 0.95 },
+  ship_agamemnon: { label: '阿伽門農級 · 旗艦',  portrait: 'agamemnon', side: 'ea',   scale: 2.85, radius: 78, hpMul: 1.00 },
+  ship_nelson:    { label: '納爾遜級 · 旗艦',    portrait: 'nelson',    side: 'ea',   scale: 2.65, radius: 70, hpMul: 0.85 },
+};
+
+function spawnBossWarship(shipId, wave, opts = {}) {
+  if (bossShipEvents.some((s) => s.shipId === shipId && s.hp > 0 && !s.retreating)) return null;
+  const meta = BOSS_SHIP_META[shipId] || BOSS_SHIP_META.ship_archangel;
   const diff = getDifficultyMult(wave);
-  const isZaftPlayer = (state.faction === 'zaft');
   const activeTier = getActiveUnit().tier;
   const tierBase = activeTier === 'S' ? 1.38 : (activeTier === 'A' ? 1.24 : (activeTier === 'B' ? 1.12 : 1.0));
   const tierScale = (0.70 + 0.30 * diff) * tierBase;
   const encBoost = Math.pow(1.12, Math.max(0, state.megaBossEncounters - 1));
-  const maxHp = Math.round((6800 + Math.max(0, wave - 2) * 720) * tierScale * encBoost);
-  const wb = {
+  const maxHp = Math.round((5600 + Math.max(0, wave - 2) * 680) * tierScale * encBoost * meta.hpMul);
+  const fromLeft = opts.flank !== 'right';
+  const inSpace = isSpaceMap();
+  const baseY = clamp((inSpace ? 470 : Math.min(WORLD_H - 360, Math.max(300, mech.y - 210))) + (opts.laneOffset || 0), 270, WORLD_H - 270);
+  const ship = {
     id: nextEntityId++,
-    shipId: isZaftPlayer ? 'ship_whitebase' : 'ship_chibe',
-    type: isZaftPlayer ? 'ship_whitebase' : 'ship_chibe',
-    side: isZaftPlayer ? 'ea' : 'zaft',
-    portraitKey: isZaftPlayer ? 'whitebase' : 'chibe',
+    shipId, type: shipId,
+    side: meta.side,
+    portraitKey: meta.portrait,
     shipClass: 'bossship',
-    label: isZaftPlayer ? 'SCV-70 白色基地' : '契貝級重巡洋艦 · 王牌艦',
-    isWarship: true, isWhiteBase: true, isEnemy: false, isFriendly: false,
-    x: isZaftPlayer ? -110 : (WORLD_W + 110),
-    y: 470, z: 16,
-    homeY: 470, dirX: isZaftPlayer ? 1 : -1, cruiseSpd: 32,
-    yaw: isZaftPlayer ? 0 : Math.PI, scale: 2.95, phase: 0,
-    hp: maxHp, maxHp, radius: 78, height: 68,
+    label: meta.label,
+    isWarship: true, isWhiteBase: true, isBossShip: true, isEnemy: false, isFriendly: false,
+    x: fromLeft ? -110 : (WORLD_W + 110),
+    y: baseY,
+    z: inSpace ? 16 : 26,
+    homeY: baseY,
+    dirX: fromLeft ? 1 : -1,
+    cruiseSpd: shipId === 'ship_eternal' ? 35 : 30,
+    yaw: fromLeft ? 0 : Math.PI,
+    scale: meta.scale,
+    phase: Math.random() * Math.PI * 2,
+    hp: maxHp, maxHp,
+    radius: meta.radius,
+    height: inSpace ? 68 : 76,
     hitFlash: 0, smokeCd: 0,
-    mainCd: 2.6, megaCd: 4.8, vulcanCd: 0.2, vulcanBurst: 0, vulcanStep: 0,
-    wbMainDeploy: 0, wbMegaDeploy: 0, wbDeployTimer: 0,
-    mainAimYaw: isZaftPlayer ? 0 : Math.PI,
-    megaAimYawL: isZaftPlayer ? 0 : Math.PI,
-    megaAimYawR: isZaftPlayer ? 0 : Math.PI,
+    mainCd: 2.5 + Math.random() * 1.4,
+    megaCd: 5.2 + Math.random() * 1.8,
+    vulcanCd: 0.2, vulcanBurst: 0, vulcanStep: 0,
+    deploy: 0, deployTimer: 0,
     retreating: false,
   };
-  modelLoader.ensureSpace(wb.shipId);
-  whiteBaseEvent = wb;
-  destructibles.push(wb);
+  modelLoader.ensureSpace(ship.shipId);
+  bossShipEvents.push(ship);
+  destructibles.push(ship);
   state.waveBannerTimer = 3.8;
-  state.waveBannerText = isZaftPlayer
-    ? '警報！敵方旗艦側面入場！擊退可獲額外強化'
-    : '警報！札夫特重巡洋艦側面入場！擊退可獲額外強化';
+  return ship;
 }
 
 function queueBonusBuff(reason, immediate = false) {
@@ -2778,8 +2826,8 @@ function damageFriendlyShip(sh, dmg, ix, iy, iz) {
     state.shake = Math.min(12, state.shake + 7);
     if (sh.isWhiteBase) {
       state.waveBannerTimer = 3.2;
-      state.waveBannerText = '白色基地嚴重受損撤退！護衛額外強化失敗';
-      whiteBaseEvent = null;
+      state.waveBannerText = `${sh.label}嚴重受損撤退！`;
+      bossShipEvents = bossShipEvents.filter((b) => b !== sh);
     } else {
       sh.respawnTimer = sh.respawnDelay || (sh.shipClass === 'flagship' ? 30.0 : 15.0);
       state.waveBannerTimer = 2.4;
@@ -3309,7 +3357,7 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
       // Drop supply crate safely inside the playable arena (never stranded past the top warship border!)
       pickups.push({ x: clamp(t.x, 215, WORLD_W - 215), y: clamp(t.y + (t.y < 240 ? 95 : 0), 220, WORLD_H - 220), z: Math.max(0, t.z), age: 0 });
       if (t.isWhiteBase) {
-        whiteBaseEvent = null;
+        bossShipEvents = bossShipEvents.filter((b) => b !== t);
         state.waveBannerTimer = 3.4;
         state.waveBannerText = `${t.label}擊退！獲得額外強化補給機會！`;
         queueBonusBuff(`擊退 ${t.label}！額外強化補給獎勵`, true);
@@ -6101,6 +6149,7 @@ function tickFreedomIntro(dt) {
 
   if (fi.t < tDescStart) {
     fi.boss.z = fi.startZ;
+    if (fi.extraBosses) for (const eb of fi.extraBosses) if (eb.boss.hp > 0) eb.boss.z = eb.startZ;
     if (Math.random() < 0.65) {
       const a = Math.random() * Math.PI * 2;
       const rr = 10 + Math.random() * 24;
@@ -6117,6 +6166,14 @@ function tickFreedomIntro(dt) {
     const e = 1 - Math.pow(1 - u, 2.35);
     fi.boss.z = lerp(fi.startZ, fi.landZ, e);
     fi.boss.evadeTimer = 0.25;
+    if (fi.extraBosses) {
+      for (const eb of fi.extraBosses) {
+        if (eb.boss.hp > 0) {
+          eb.boss.z = lerp(eb.startZ, eb.landZ, e);
+          eb.boss.evadeTimer = 0.25;
+        }
+      }
+    }
     for (let k = 0; k < 2; k++) {
       addParticle({
         x: fi.landX + (Math.random() - 0.5) * 16, y: fi.landY + (Math.random() - 0.5) * 16, z: fi.boss.z + 18,
@@ -6146,6 +6203,16 @@ function tickFreedomIntro(dt) {
       fi.impactDone = true;
       fi.boss.z = fi.landZ;
       fi.boss.evadeTimer = 0;
+      if (fi.extraBosses) {
+        for (const eb of fi.extraBosses) {
+          if (eb.boss.hp > 0) {
+            eb.boss.z = eb.landZ;
+            eb.boss.evadeTimer = 0;
+            addWindShockwave(eb.landX, eb.landY, eb.useMeteor ? 250 : 210, eb.useMeteor ? 3.0 : 2.6, 330);
+            addFlashLight(eb.landX, eb.landY, eb.landZ + 28, eb.isJustice ? 1.0 : 0.50, eb.isJustice ? 0.48 : 0.90, eb.isJustice ? 0.72 : 1.0, 200, 4.0, 0.40);
+          }
+        }
+      }
       state.shake = 14.0;
       addWindShockwave(fi.landX, fi.landY, fi.useMeteor ? 265 : 225, fi.useMeteor ? 3.1 : 2.8, 340);
       addFlashLight(
@@ -6260,36 +6327,33 @@ function update(dt) {
           colOut: opts.colOut || 'rgba(255,44,160,0.40)', colIn: opts.colIn || '#ff64c4',
         });
       };
-      // White Base Full Barrage (全武裝展開齊射): Sweeping Port & Starboard Anti-Aircraft Vulcan Curtain!
-      if (hItem.id === 'ship_whitebase' && w === 'wb_all' && hangarVulcanCd <= 0) {
-        const wbV = getWhiteBaseHangarDeploy();
-        if (wbV.firing) {
+      // SEED Warship Showcase: Sweeping Anti-Aircraft Vulcan Curtain (Archangel Full Salvo / Agamemnon CIWS)
+      const isAaCiwsDemo = hItem.id === 'ship_archangel' && w === 'aa_all';
+      const isAgCiwsDemo = hItem.id === 'ship_agamemnon' && (w === 'ag_ciws' || w === 'ag_all');
+      if ((isAaCiwsDemo || isAgCiwsDemo) && hangarVulcanCd <= 0) {
+        const sRig = getSeedShipHangarRig(hItem.id);
+        if (sRig.firing) {
           const rotV = buildRot3(ang - Math.PI * 0.5);
-          const scV = hItem.hangarScale || 0.56;
+          const scV = hItem.hangarScale || 0.62;
           const hxV = MAP_CX, hyV = MAP_CY, hzV = 10 + Math.sin(state.time * 2.0) * 1.8;
           const toWV = (lx, ly, lz) => {
             const v = transformVec3(rotV, lx * scV, ly * scV, lz * scV);
             return [hxV + v.x, hyV + v.y, hzV + v.z];
           };
-          // 4 AA Vulcan mounts per flank: prow cheeks (hull__aa_l/r) + outer catapult-leg side batteries!
-          const mounts = [
-            [5.3, 19.3, 6.45],
-            [18.2, 21.5, 2.8],
-            [4.5, 23.2, 5.9],
-            [18.0, 32.5, 2.0],
-          ];
+          const mounts = isAaCiwsDemo
+            ? [[4.49, -8.08, 4.08], [6.51, -14.76, 3.58], [4.44, -24.41, 4.08], [4.01, -15.36, -5.58]]
+            : [[13.8, 14.3, 5.8], [17.8, 0.8, 5.6], [14.2, -26.7, 6.7], [5.8, -29.7, 16.7]];
           const m = mounts[hangarVulcanStep % mounts.length];
-          const sweep = Math.sin(tDemo * 7.2) * 0.68; // Smooth wide left/right sweeping barrage fan (±39°)!
-          const spread = (Math.random() - 0.5) * 0.11;
-          const vzFan = 10 + Math.sin(tDemo * 11.0 + hangarVulcanStep) * 28;
-          // Starboard (+X -> ang - PI/2) & Port (-X -> ang + PI/2) simultaneous twin-flank sweep!
+          const sweep = Math.sin(tDemo * 7.2) * 0.52;
+          const spread = (Math.random() - 0.5) * 0.10;
+          const vzFan = 8 + Math.sin(tDemo * 11.0 + hangarVulcanStep) * 24;
           const [rx, ry, rz] = toWV( m[0], m[1], m[2]);
           const [lx, ly, lz] = toWV(-m[0], m[1], m[2]);
-          spawnHangarShot(rx, ry, rz, ang - Math.PI * 0.5 + sweep + spread, 'vulcan_tracer', 390, { vz: vzFan, life: 0.44, size: 7.2 });
-          spawnHangarShot(lx, ly, lz, ang + Math.PI * 0.5 - sweep - spread, 'vulcan_tracer', 390, { vz: vzFan, life: 0.44, size: 7.2 });
+          spawnHangarShot(rx, ry, rz, ang + sweep + spread, 'vulcan_tracer', 390, { vz: vzFan, life: 0.44, size: 6.2 });
+          spawnHangarShot(lx, ly, lz, ang - sweep - spread, 'vulcan_tracer', 390, { vz: vzFan, life: 0.44, size: 6.2 });
           if (hangarVulcanStep % 2 === 0) sfx.playAutocannon(true);
           hangarVulcanStep++;
-          hangarVulcanCd = 0.055;
+          hangarVulcanCd = 0.065;
         }
       }
       if (hangarShotCd <= 0 && hangarShotBudget > 0 && (w !== 'melee' || !!PLAYABLE_UNITS[hItem.id]?.builtin2) && w !== 'whip' && w !== 'scatter') {
@@ -6302,37 +6366,44 @@ function update(dt) {
             const v = transformVec3(rotH, lx * sc, ly * sc, lz * sc);
             return [hx + v.x, hy + v.y, hz + v.z];
           };
-          if (hItem.id === 'ship_whitebase') {
-            const wb = getWhiteBaseHangarDeploy();
-            if (wb.firing) {
-              if ((w === 'wb_mega' || w === 'wb_all') && !hangarBeamSfxPlayed) {
+          if (hItem.isShip) {
+            const sRig = getSeedShipHangarRig(hItem.id);
+            if (sRig.firing) {
+              if (!hangarBeamSfxPlayed && w !== 'ag_ciws' && w !== 'et_miss' && w !== 'nz_miss' && w !== 'ag_vls' && w !== 'nl_miss') {
                 hangarBeamSfxPlayed = true;
                 sfx.playBeamMagnum();
               }
-              if (w === 'wb_880' || w === 'wb_all') {
-                // White Base 880mm Twin Main Cannon: Fires TWO distinct parallel shells per volley from both exact barrel tips!
-                const [sxL, syL, szL] = toW(-1.65, 26.2, 9.65);
-                const [sxR, syR, szR] = toW( 1.65, 26.2, 9.65);
-                spawnHangarShot(sxL, syL, szL, ang, 'twin_shell', 310, { vz: 22, life: 0.78, size: 9.4 });
-                spawnHangarShot(sxR, syR, szR, ang, 'twin_shell', 310, { vz: 22, life: 0.78, size: 9.4 });
+              // Fire rocket/missile salvos for missile/all demos across all 5 SEED warships!
+              const missDemo = (
+                (hItem.id === 'ship_archangel' && w === 'aa_all') ||
+                (hItem.id === 'ship_eternal' && (w === 'et_miss' || w === 'et_all')) ||
+                (hItem.id === 'ship_nazca' && (w === 'nz_miss' || w === 'nz_all')) ||
+                (hItem.id === 'ship_agamemnon' && (w === 'ag_vls' || w === 'ag_all')) ||
+                (hItem.id === 'ship_nelson' && (w === 'nl_miss' || w === 'nl_all'))
+              );
+              if (missDemo) {
+                const bays = hItem.id === 'ship_archangel' ? [[23.0, -37.0, 6.3], [13.8, -37.0, 6.3]]
+                  : hItem.id === 'ship_eternal' ? [[26.5, 7.2, 6.8], [32.0, -10.0, 7.4]]
+                  : hItem.id === 'ship_nazca' ? [[31.4, -4.5, 4.5], [24.0, 2.0, 10.2]]
+                  : hItem.id === 'ship_agamemnon' ? [[6.2, 26.2, 5.1], [6.8, 27.6, 5.1]]
+                  : [[5.6, 28.0, -3.2], [7.0, 28.0, -3.2]];
+                for (const sgn of [-1, 1]) {
+                  for (const [bx, by, bz] of bays) {
+                    const [mx, my, mz] = toW(sgn * bx, by, bz);
+                    const spreadA = sgn * (0.28 + Math.random() * 0.25);
+                    spawnHangarShot(mx, my, mz, ang + spreadA, 'rocket', 255, { vz: 18 + (Math.random() - 0.5) * 26, life: 0.78 });
+                  }
+                }
                 sfx.playMissileLaunch();
-                hangarShotCd = 0.72;
+                hangarShotCd = 0.52;
               } else {
-                hangarShotCd = 0.25;
+                didFire = false;
+                hangarShotCd = 0.12;
               }
             } else {
               didFire = false;
               hangarShotCd = 0.05;
             }
-          } else if (hItem.isShip) {
-            // Warship Mega-Particle Cannons use 1.0s continuous long-exposure beams rendered directly on turret barrels!
-            if (!hangarBeamSfxPlayed && tDemo >= 0.05) {
-              hangarBeamSfxPlayed = true;
-              sfx.playBeamMagnum();
-            } else {
-              didFire = false;
-            }
-            hangarShotCd = 0.1;
           } else if (hItem.id === 'ball') {
             const [sx, sy, sz] = toW(0, 12.8, 19.75);
             spawnHangarShot(sx, sy, sz, ang, 'shell', 340, { life: 0.68 });
@@ -7568,7 +7639,7 @@ function update(dt) {
           const x0 = sh.x + Math.cos(sh.yaw) * muzzleOff;
           const y0 = sh.y + Math.sin(sh.yaw) * muzzleOff;
           spaceBeamSweeps.push({
-            sourceShip: sh, isFriendly: sh.isFriendly, side: sh.side,
+            sourceShip: sh, isFriendly: sh.isFriendly, side: sh.side, beamColor: 'green',
             x0, y0, x1: x0 + Math.cos(ang) * 1380, y1: y0 + Math.sin(ang) * 1380,
             ang, halfWidth: sh.shipClass === 'flagship' ? 15 : 12,
             age: 0, warnDur: 1.9, fireDur: 1.0, fadeDur: 0.55, tickCd: 0,
@@ -7604,288 +7675,251 @@ function update(dt) {
         }
       }
     }
+  } // end if (inSpace) for asteroids & opposing spaceFleet
 
-    // 2. Update SCV-70 White Base Boss Event:
-    //    - Advances toward Friendly Warship Line (ZEON) or Enemy Line (EFSF)!
-    //    - Priority: Player FIRST, Friendly Warships SECOND (when Hostile)!
-    //    - 360° Turret-Tracking 880mm Twin Cannon + Single-Side Broadside/Rearward Mega-Particle Beams + Sweeping Vulcan Curtain!
-    if (whiteBaseEvent) {
-      const wb = whiteBaseEvent;
-      wb.hitFlash = Math.max(0, (wb.hitFlash || 0) - dt * 6);
-      if (wb.hp <= 0) {
-        whiteBaseEvent = null;
-      } else if (wb.retreating) {
-        wb.x += wb.dirX * 115 * dt;
-        wb.yaw = wb.dirX > 0 ? 0 : Math.PI;
-        wb.wbMainDeploy = lerp(wb.wbMainDeploy, 0, Math.min(1, dt * 4));
-        wb.wbMegaDeploy = lerp(wb.wbMegaDeploy, 0, Math.min(1, dt * 4));
-        if (wb.x < -220 || wb.x > WORLD_W + 220) whiteBaseEvent = null;
-      } else {
-        // Advance steadily toward opposing fleet line while slowly strafing/maneuvering laterally!
-        let goalShip = null;
-        let nearestSq = Infinity;
-        for (const ship of spaceFleet) {
-          if (ship.isFriendly === wb.isFriendly || ship.hp <= 0) continue;
-          const dx = ship.x - wb.x, dy = ship.y - wb.y;
-          const distSq = dx * dx + dy * dy;
-          if (distSq <= nearestSq) {
-            nearestSq = distSq;
-            goalShip = ship;
-          }
-        }
-        const goalY = wb.isFriendly ? 470 : 1035; // Advance close to friendly fleet line (ZEON) or enemy line (EFSF)!
-        const desiredY = goalShip ? clamp(goalShip.y + (wb.isFriendly ? 290 : -310), 340, 1110) : goalY;
+  // 2. Update Boss Warships (Ground + Space! Archangel, Eternal, Nazca, Agamemnon, Nelson)
+  for (let bsi = bossShipEvents.length - 1; bsi >= 0; bsi--) {
+    const wb = bossShipEvents[bsi];
+    wb.hitFlash = Math.max(0, (wb.hitFlash || 0) - dt * 6);
+    if (wb.hp <= 0) {
+      bossShipEvents.splice(bsi, 1);
+      continue;
+    }
+    if (wb.retreating) {
+      wb.x += wb.dirX * 115 * dt;
+      wb.yaw = wb.dirX > 0 ? 0 : Math.PI;
+      wb.deploy = lerp(wb.deploy || 0, 0, Math.min(1, dt * 4));
+      if (wb.x < -220 || wb.x > WORLD_W + 220) bossShipEvents.splice(bsi, 1);
+      continue;
+    }
+    let goalShip = null;
+    let nearestSq = Infinity;
+    if (inSpace) {
+      for (const ship of spaceFleet) {
+        if (ship.isFriendly === wb.isFriendly || ship.hp <= 0) continue;
+        const dx = ship.x - wb.x, dy = ship.y - wb.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq <= nearestSq) { nearestSq = dSq; goalShip = ship; }
+      }
+    }
+    const desiredY = goalShip ? clamp(goalShip.y + (wb.isFriendly ? 290 : -310), 340, 1110) : (wb.homeY || clamp(mech.y - 210, 290, WORLD_H - 340));
+    let mvX = wb.dirX * wb.cruiseSpd;
+    let mvY = clamp(desiredY - wb.y, -24, 24) * 0.95;
+    if (wb.x > WORLD_W - 250 && wb.dirX > 0) wb.dirX = -1;
+    else if (wb.x < 250 && wb.dirX < 0) wb.dirX = 1;
+    const mvLen = Math.hypot(mvX, mvY) || 1;
+    const maxSpd = (wb.x < 170 || wb.x > WORLD_W - 170) ? 52 : wb.cruiseSpd;
+    if (mvLen > maxSpd) { mvX = (mvX / mvLen) * maxSpd; mvY = (mvY / mvLen) * maxSpd; }
+    wb.x += mvX * dt;
+    wb.y = clamp(wb.y + mvY * dt, 260, WORLD_H - 260);
+    wb.yaw = lerpAngle(wb.yaw, Math.atan2(mvY, mvX), Math.min(1, dt * 1.4));
+    wb.z = (inSpace ? 16 : 26) + Math.sin(state.time * 1.1 + wb.phase) * 3.0;
+    const wantDeploy = (wb.deployTimer > 0) ? 1 : 0;
+    wb.deployTimer = Math.max(0, (wb.deployTimer || 0) - dt);
+    wb.deploy = lerp(wb.deploy || 0, wantDeploy, Math.min(1, dt * 3.5));
 
-        let mvX = wb.dirX * wb.cruiseSpd;
-        let mvY = clamp(desiredY - wb.y, -24, 24) * 0.95;
-        if (wb.x > WORLD_W - 250 && wb.dirX > 0) wb.dirX = -1;
-        else if (wb.x < 250 && wb.dirX < 0) wb.dirX = 1;
-        // Once well inside the arena, gently blend movement speed so White Base cruises steadily at ~28-34 u/s
-        const mvLen = Math.hypot(mvX, mvY) || 1;
-        const maxSpd = wb.x < 170 ? 48 : wb.cruiseSpd;
-        if (mvLen > maxSpd) { mvX = (mvX / mvLen) * maxSpd; mvY = (mvY / mvLen) * maxSpd; }
-        wb.x += mvX * dt;
-        wb.y = clamp(wb.y + mvY * dt, 260, 1160);
-        const moveYaw = Math.atan2(mvY, mvX);
-        wb.yaw = lerpAngle(wb.yaw, moveYaw, Math.min(1, dt * 1.4));
-        wb.z = 16 + Math.sin(state.time * 1.1) * 3.0;
-        const wantDeploy = (wb.wbDeployTimer > 0) ? 1 : 0;
-        wb.wbDeployTimer = Math.max(0, wb.wbDeployTimer - dt);
-        wb.wbMainDeploy = lerp(wb.wbMainDeploy, wantDeploy, Math.min(1, dt * 3.5));
-        wb.wbMegaDeploy = lerp(wb.wbMegaDeploy, wantDeploy, Math.min(1, dt * 3.5));
-
-        if (wb.hp < wb.maxHp * 0.45) {
-          wb.smokeCd = (wb.smokeCd || 0) - dt;
-          if (wb.smokeCd <= 0) {
-            wb.smokeCd = 0.20;
-            addParticle({
-              x: wb.x + (Math.random() - 0.5) * 52, y: wb.y + (Math.random() - 0.5) * 44, z: wb.z + 28,
-              vx: 0, vy: 0, vz: 22, size: 15, growRate: 12, sprite: 8, animStart: 8, animFrames: 8,
-              age: 0, life: 0.72, r: 0.80, g: 0.72, b: 0.68, alpha: 0.88,
-            });
-          }
-        }
-
-        // Target Selection: Hostile WB -> Player FIRST, Player's Friendly Warships SECOND; Allied WB -> Enemy Boss/MS FIRST, Enemy Warships SECOND!
-        let tgtX = mech.x, tgtY = mech.y, tgtZ = mech.z + 16;
-        if (!wb.isFriendly) {
-          const distToPlayer = Math.hypot(mech.x - wb.x, mech.y - wb.y);
-          const playerValid = !state.dying && !state.gameOver && distToPlayer < 720;
-          if (!playerValid && goalShip) {
-            tgtX = goalShip.x; tgtY = goalShip.y; tgtZ = goalShip.z + 18;
-          } else {
-            tgtX = mech.x; tgtY = mech.y; tgtZ = mech.z + 16;
-          }
-        } else {
-          let bestE = null, bestD = Infinity;
-          for (const en of destructibles) {
-            if (!en.isEnemy || en.hp <= 0) continue;
-            const d = Math.hypot(en.x - wb.x, en.y - wb.y);
-            if (d < bestD) { bestD = d; bestE = en; }
-          }
-          if (bestE) { tgtX = bestE.x; tgtY = bestE.y; tgtZ = (bestE.z || 12) + 16; }
-          else if (goalShip) { tgtX = goalShip.x; tgtY = goalShip.y; tgtZ = goalShip.z + 18; }
-          else { tgtX = wb.x + Math.cos(wb.yaw) * 400; tgtY = wb.y + Math.sin(wb.yaw) * 400; }
-        }
-        const aimToTarget = Math.atan2(tgtY - wb.y, tgtX - wb.x);
-        wb.mainAimYaw = lerpAngle(wb.mainAimYaw ?? wb.yaw, aimToTarget, Math.min(1, dt * 4.5));
-        const relAim = wrapAngle(aimToTarget - wb.yaw);
-        wb.megaAimYawL = lerpAngle(wb.megaAimYawL ?? wb.yaw, relAim > -0.65 ? aimToTarget : wb.yaw, Math.min(1, dt * 3.8));
-        wb.megaAimYawR = lerpAngle(wb.megaAimYawR ?? wb.yaw, relAim <  0.65 ? aimToTarget : wb.yaw, Math.min(1, dt * 3.8));
-
-        const inArena = wb.x > 130 && wb.x < WORLD_W - 130 && !state.waveClearing;
-        if (inArena) {
-          const rotWB = buildRot3(wb.yaw - Math.PI * 0.5);
-          const toWB = (lx, ly, lz) => {
-            const v = transformVec3(rotWB, lx * wb.scale, ly * wb.scale, lz * wb.scale);
-            return [wb.x + v.x, wb.y + v.y, wb.z + v.z];
-          };
-
-          // A. Primary Artillery / Missile Salvo:
-          //    - White Base: 360° Turret-Rotating 880mm Twin Main Cannon (2 parallel heavy shells!)
-          //    - Char's Chibe: 8-Missile Homing Salvo (4 port + 4 starboard fanning outward!)
-          wb.mainCd -= dt;
-          if (wb.mainCd <= 0) {
-            wb.wbDeployTimer = Math.max(wb.wbDeployTimer, 3.2);
-            let sxT = tgtX, syT = tgtY, szT = tgtZ;
-            if (goalShip && Math.hypot(mech.x - wb.x, mech.y - wb.y) > 420 && Math.random() < 0.25) {
-              sxT = goalShip.x; syT = goalShip.y; szT = goalShip.z + 18;
-            }
-            const aimA = Math.atan2(syT - wb.y, sxT - wb.x);
-            wb.mainAimYaw = aimA;
-            if (wb.shipId === 'ship_chibe') {
-              // Char's Chibe: 8-Missile Fan Salvo (4 Port + 4 Starboard curving toward Player / Friendly Fleet!)
-              wb.mainCd = 4.6 + Math.random() * 1.4;
-              const targetIsPlayer = (sxT === mech.x && syT === mech.y);
-              for (let mi = 0; mi < 8; mi++) {
-                const sideSgn = (mi < 4) ? -1 : 1;
-                const slot = mi % 4;
-                const [mx, my, mz] = toWB(sideSgn * (10.5 + slot * 1.1), 16.0 - slot * 7.5, 9.0 + (slot % 2) * 1.8);
-                const launchAng = wb.yaw + sideSgn * (0.65 + slot * 0.24);
-                projectiles.push({
-                  type: 'missile', friendly: false, fromWarship: true,
-                  damage: 14, shipDamage: 24,
-                  x: mx, y: my, z: mz,
-                  vx: Math.cos(launchAng) * 185, vy: Math.sin(launchAng) * 185, vz: 26 + slot * 8,
-                  targetX: sxT, targetY: syT, targetZ: szT,
-                  targetPlayer: targetIsPlayer,
-                  smokeTimer: 0, age: 0, life: 3.1,
-                });
-              }
-              addFlashLight(wb.x, wb.y, wb.z + 24, 1.0, 0.56, 0.22, 110, 2.4, 0.16);
-              sfx.playMissileLaunch();
-            } else {
-              // White Base: 360° 880mm Twin Main Cannon (2 parallel heavy shells!)
-              wb.mainCd = 3.8 + Math.random() * 1.4;
-              const distT = Math.max(80, Math.hypot(sxT - wb.x, syT - wb.y));
-              const spd = 310;
-              const [pivX, pivY, pivZ] = toWB(0, 13.6, 9.65);
-              const perpA = aimA + Math.PI * 0.5;
-              for (const sgn of [-1, 1]) {
-                const fx = pivX + Math.cos(aimA) * 34 + Math.cos(perpA) * sgn * 5.2;
-                const fy = pivY + Math.sin(aimA) * 34 + Math.sin(perpA) * sgn * 5.2;
-                projectiles.push({
-                  type: 'tank_shell', friendly: false, fromWarship: true,
-                  damage: 28, shipDamage: 88,
-                  x: fx, y: fy, z: pivZ,
-                  vx: Math.cos(aimA) * spd, vy: Math.sin(aimA) * spd,
-                  vz: clamp((szT - pivZ) / Math.max(0.12, distT / spd), -65, 65),
-                  age: 0, life: 2.6,
-                });
-              }
-              sfx.playMissileLaunch();
-            }
-          }
-
-          // B. MEGA Particle Main Cannons:
-          //    - White Base: Dual forward OR Single-Side broadside/rearward Pink Mega-Particle Beams!
-          //    - Char's Chibe: 360° Fore/Aft Triple-Turret Emerald-Green Mega-Particle Beams!
-          wb.megaCd -= dt;
-          if (wb.megaCd <= 0) {
-            wb.megaCd = 6.8 + Math.random() * 1.8;
-            wb.wbDeployTimer = Math.max(wb.wbDeployTimer, 4.2);
-            const aimA = Math.atan2(tgtY - wb.y, tgtX - wb.x);
-            const rel = wrapAngle(aimA - wb.yaw);
-            if (wb.shipId === 'ship_chibe') {
-              // Forward triple turret when target is ahead/flank, Aft heavy turret when target is behind!
-              const useAft = Math.abs(rel) > 1.85;
-              const [pivX, pivY] = useAft ? toWB(0, -24.0, 12.0) : toWB(0, 32.0, 9.2);
-              const bx = pivX + Math.cos(aimA) * 24;
-              const by = pivY + Math.sin(aimA) * 24;
-              spaceBeamSweeps.push({
-                sourceShip: wb, isFriendly: false, side: 'zeon',
-                x0: bx, y0: by, x1: bx + Math.cos(aimA) * 1240, y1: by + Math.sin(aimA) * 1240,
-                ang: aimA, halfWidth: 13,
-                age: 0, warnDur: 1.75, fireDur: 1.0, fadeDur: 0.55, tickCd: 0,
-              });
-            } else {
-              const sidesToFire = Math.abs(rel) <= 0.65
-                ? [-23.2, 23.2]
-                : (rel > 0 ? [-23.2] : [23.2]);
-              for (const sideX of sidesToFire) {
-                const [pivX, pivY] = toWB(sideX, 2.0, 7.8);
-                const bx = pivX + Math.cos(aimA) * 22;
-                const by = pivY + Math.sin(aimA) * 22;
-                spaceBeamSweeps.push({
-                  sourceShip: wb, isFriendly: false, side: 'efsf',
-                  x0: bx, y0: by, x1: bx + Math.cos(aimA) * 1180, y1: by + Math.sin(aimA) * 1180,
-                  ang: aimA, halfWidth: 11,
-                  age: 0, warnDur: 1.75, fireDur: 1.0, fadeDur: 0.55, tickCd: 0,
-                });
-              }
-            }
-            sfx.playBossWarning();
-          }
-
-          // C. Port & Starboard Sweeping Anti-Aircraft Vulcan Curtain (Both White Base & Char's Chibe!)
-          if (wb.vulcanBurst > 0) {
-            wb.vulcanBurst -= dt;
-            wb.vulcanCd -= dt;
-            if (wb.vulcanCd <= 0) {
-              wb.vulcanCd = 0.14;
-              const sweep = Math.sin(state.time * 6.5) * 0.62;
-              const mounts = wb.shipId === 'ship_chibe'
-                ? [[11.5, 16.0, 5.5], [14.5, -4.0, 6.0], [9.5, 28.0, 4.5]]
-                : [[18.2, 21.5, 2.8], [5.3, 19.3, 6.45], [18.0, 32.5, 2.0]];
-              const m = mounts[wb.vulcanStep % mounts.length];
-              wb.vulcanStep++;
-              const [rx, ry, rz] = toWB( m[0], m[1], m[2]);
-              const [lx, ly, lz] = toWB(-m[0], m[1], m[2]);
-              const rA = wb.yaw - Math.PI * 0.5 + sweep;
-              const lA = wb.yaw + Math.PI * 0.5 - sweep;
-              projectiles.push({
-                type: 'enemy_bolt', friendly: false, vulcan: true, damage: 9,
-                x: rx, y: ry, z: rz, vx: Math.cos(rA) * 320, vy: Math.sin(rA) * 320, vz: 0, age: 0, life: 0.95,
-              });
-              projectiles.push({
-                type: 'enemy_bolt', friendly: false, vulcan: true, damage: 9,
-                x: lx, y: ly, z: lz, vx: Math.cos(lA) * 320, vy: Math.sin(lA) * 320, vz: 0, age: 0, life: 0.95,
-              });
-            }
-          } else {
-            wb.vulcanCd -= dt;
-            if (wb.vulcanCd <= 0) {
-              wb.vulcanBurst = 2.0;
-              wb.vulcanCd = 0.05;
-              wb.wbDeployTimer = Math.max(wb.wbDeployTimer, 2.4);
-            }
-          }
-        }
+    if (wb.hp < wb.maxHp * 0.45) {
+      wb.smokeCd = (wb.smokeCd || 0) - dt;
+      if (wb.smokeCd <= 0) {
+        wb.smokeCd = 0.20;
+        addParticle({
+          x: wb.x + (Math.random() - 0.5) * 52, y: wb.y + (Math.random() - 0.5) * 44, z: wb.z + 28,
+          vx: 0, vy: 0, vz: 22, size: 15, growRate: 12, sprite: 8, animStart: 8, animFrames: 8,
+          age: 0, life: 0.72, r: 0.80, g: 0.72, b: 0.68, alpha: 0.88,
+        });
       }
     }
 
-    // 3. Update All Active Warship Mega-Particle Beams (1.9s Warning -> 1.0s Continuous Hold -> 0.55s Fade-Out!)
-    for (let i = spaceBeamSweeps.length - 1; i >= 0; i--) {
-      const sw = spaceBeamSweeps[i];
-      if (sw.age < sw.warnDur && sw.sourceShip && sw.sourceShip.hp <= 0) {
-        swapRemoveAt(spaceBeamSweeps, i);
-        continue;
-      }
-      sw.age += dt;
-      const totalDur = sw.warnDur + sw.fireDur + (sw.fadeDur || 0.55);
-      if (sw.age >= sw.warnDur && sw.age < sw.warnDur + sw.fireDur) {
-        if (sw.age - dt < sw.warnDur) {
-          if (!sw.isFriendly) state.shake = Math.min(9, state.shake + 4.2);
-          sfx.playBeamMagnum();
+    let tgtX = mech.x, tgtY = mech.y, tgtZ = mech.z + 16;
+    const distToPlayer = Math.hypot(mech.x - wb.x, mech.y - wb.y);
+    const playerValid = !state.dying && !state.gameOver && distToPlayer < 780;
+    if (!playerValid && goalShip) {
+      tgtX = goalShip.x; tgtY = goalShip.y; tgtZ = goalShip.z + 18;
+    }
+
+    const inArena = wb.x > 120 && wb.x < WORLD_W - 120 && !state.waveClearing;
+    if (inArena) {
+      const rotWB = buildRot3(wb.yaw - Math.PI * 0.5);
+      const toWB = (lx, ly, lz) => {
+        const v = transformVec3(rotWB, lx * wb.scale, ly * wb.scale, lz * wb.scale);
+        return [wb.x + v.x, wb.y + v.y, wb.z + v.z];
+      };
+      // A. Primary Artillery / Homing Missile Salvo
+      wb.mainCd -= dt;
+      if (wb.mainCd <= 0) {
+        wb.deployTimer = Math.max(wb.deployTimer, 3.2);
+        const aimA = Math.atan2(tgtY - wb.y, tgtX - wb.x);
+        const targetIsPlayer = (tgtX === mech.x && tgtY === mech.y);
+        if (wb.shipId === 'ship_archangel') {
+          // Valiant Mk.8 twin yellow railgun shells + Hell-Dart homing missiles
+          wb.mainCd = 4.2 + Math.random() * 1.4;
+          const distT = Math.max(80, Math.hypot(tgtX - wb.x, tgtY - wb.y));
+          const spd = 330;
+          for (const sgn of [-1, 1]) {
+            const [fx, fy, fz] = toWB(sgn * 25.0, -10.5, -4.4);
+            projectiles.push({
+              type: 'tank_shell', friendly: false, fromWarship: true,
+              damage: 24, shipDamage: 78,
+              x: fx, y: fy, z: fz, vx: Math.cos(aimA) * spd, vy: Math.sin(aimA) * spd,
+              vz: clamp((tgtZ - fz) / Math.max(0.12, distT / spd), -65, 65), age: 0, life: 2.6,
+            });
+          }
+          for (let mi = 0; mi < 6; mi++) {
+            const sgn = mi < 3 ? -1 : 1;
+            const [mx, my, mz] = toWB(sgn * 22.8, -36.0 - (mi % 3) * 3.4, 6.3);
+            const launchA = wb.yaw + sgn * (0.95 + (mi % 3) * 0.25);
+            projectiles.push({
+              type: 'missile', friendly: false, fromWarship: true,
+              damage: 13, shipDamage: 22,
+              x: mx, y: my, z: mz, vx: Math.cos(launchA) * 180, vy: Math.sin(launchA) * 180, vz: 26 + (mi % 3) * 7,
+              targetX: tgtX, targetY: tgtY, targetZ: tgtZ, targetPlayer: targetIsPlayer,
+              smokeTimer: 0, age: 0, life: 3.1,
+            });
+          }
+          sfx.playMissileLaunch();
+        } else {
+          // Eternal / Nazca / Agamemnon / Nelson: 8-missile balanced fan salvo
+          wb.mainCd = 4.6 + Math.random() * 1.4;
+          const bOff = wb.shipId === 'ship_eternal' ? [26.5, 7.2, 6.8]
+            : wb.shipId === 'ship_nazca' ? [24.0, 2.0, 10.2]
+            : wb.shipId === 'ship_agamemnon' ? [6.2, 26.2, 5.1]
+            : [6.0, 28.0, -3.2];
+          for (let mi = 0; mi < 8; mi++) {
+            const sideSgn = (mi < 4) ? -1 : 1;
+            const slot = mi % 4;
+            const [mx, my, mz] = toWB(sideSgn * (bOff[0] + slot * 0.6), bOff[1] - slot * 2.5, bOff[2] + (slot % 2) * 1.4);
+            const launchAng = wb.yaw + sideSgn * (0.65 + slot * 0.22);
+            projectiles.push({
+              type: 'missile', friendly: false, fromWarship: true,
+              damage: 13, shipDamage: 24,
+              x: mx, y: my, z: mz, vx: Math.cos(launchAng) * 185, vy: Math.sin(launchAng) * 185, vz: 24 + slot * 7,
+              targetX: tgtX, targetY: tgtY, targetZ: tgtZ, targetPlayer: targetIsPlayer,
+              smokeTimer: 0, age: 0, life: 3.1,
+            });
+          }
+          addFlashLight(wb.x, wb.y, wb.z + 24, 1.0, 0.62, 0.28, 105, 2.2, 0.14);
+          sfx.playMissileLaunch();
         }
-        sw.tickCd -= dt;
-        if (sw.tickCd <= 0) {
-          sw.tickCd = 0.18;
-          const dx = sw.x1 - sw.x0, dy = sw.y1 - sw.y0;
-          const len2 = dx * dx + dy * dy || 1;
-          const distToLine = (px, py) => {
-            const u = clamp(((px - sw.x0) * dx + (py - sw.y0) * dy) / len2, 0, 1);
-            return Math.hypot(px - (sw.x0 + dx * u), py - (sw.y0 + dy * u));
-          };
-          // ALL Warship Mega-Particle Beams (both Enemy & Friendly cross-fire!) damage Player if caught in the firing corridor!
-          if (!state.dying && mech.z < 25 && mech.invulnTimer <= 0 && distToLine(mech.x, mech.y) < sw.halfWidth + 9) {
-            damagePlayer(sw.isFriendly ? 58 : 75);
+      }
+
+      // B. Heavy Beam Sweeps (Archangel: Lohengrin SEED red-white + Gottfried green | Eternal: METEOR SEED + Main green | Others: green)
+      wb.megaCd -= dt;
+      if (wb.megaCd <= 0) {
+        wb.megaCd = 6.8 + Math.random() * 1.8;
+        wb.deployTimer = Math.max(wb.deployTimer, 4.2);
+        const aimA = Math.atan2(tgtY - wb.y, tgtX - wb.x);
+        if (wb.shipId === 'ship_archangel') {
+          const useLoh = Math.random() < 0.55;
+          const bColor = useLoh ? 'seed' : 'green';
+          for (const sgn of [-1, 1]) {
+            const [px, py] = toWB(sgn * 14.05, useLoh ? 53.3 : 12.7, useLoh ? -9.1 : 10.1);
+            spaceBeamSweeps.push({
+              sourceShip: wb, isFriendly: false, side: wb.side, beamColor: bColor,
+              x0: px, y0: py, x1: px + Math.cos(aimA) * 1240, y1: py + Math.sin(aimA) * 1240,
+              ang: aimA, halfWidth: useLoh ? 14 : 11,
+              age: 0, warnDur: 1.8, fireDur: 1.0, fadeDur: 0.55, tickCd: 0,
+            });
           }
-          // Enemy Warship Beams damage Friendly Warships & Allied White Base!
-          if (!sw.isFriendly) {
-            for (const fsh of spaceFleet) {
-              if (!fsh.isFriendly || fsh.hp <= 0 || fsh.entering) continue;
-              if (distToLine(fsh.x, fsh.y) < sw.halfWidth + fsh.radius * 0.72) {
-                damageFriendlyShip(fsh, 64, fsh.x, fsh.y, fsh.z + 18);
-              }
-            }
-            if (whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && distToLine(whiteBaseEvent.x, whiteBaseEvent.y) < sw.halfWidth + 55) {
-              damageFriendlyShip(whiteBaseEvent, 32, whiteBaseEvent.x, whiteBaseEvent.y, whiteBaseEvent.z + 20);
-            }
+        } else if (wb.shipId === 'ship_eternal') {
+          const useMeteor = Math.random() < 0.60;
+          const bColor = useMeteor ? 'seed' : 'green';
+          const mounts = useMeteor ? [[-15.2, 61.6, 2.3], [15.2, 61.6, 2.3]] : [[0, 23.5, 14.9]];
+          for (const [ox, oy, oz] of mounts) {
+            const [px, py] = toWB(ox, oy, oz);
+            spaceBeamSweeps.push({
+              sourceShip: wb, isFriendly: false, side: wb.side, beamColor: bColor,
+              x0: px, y0: py, x1: px + Math.cos(aimA) * 1240, y1: py + Math.sin(aimA) * 1240,
+              ang: aimA, halfWidth: useMeteor ? 13 : 11,
+              age: 0, warnDur: 1.8, fireDur: 1.0, fadeDur: 0.55, tickCd: 0,
+            });
           }
-          // Friendly Warship Beams damage Enemy MS, Bosses, Enemy Warships & Asteroids!
-          for (const en of destructibles) {
-            if (en.hp <= 0 || en === sw.sourceShip) continue;
-            if (!sw.isFriendly && (en.isEnemy || en.isWarship)) continue;
-            if ((en.z || 0) < 30 && distToLine(en.x, en.y) < sw.halfWidth + (en.radius || 12)) {
-              const dmg = en.isBoss ? 24 : (en.isWhiteBase ? 30 : (en.isWarship ? 66 : (en.isEnemy ? 52 : 130)));
-              damageTarget(en, dmg, en.x, en.y, (en.z || 10) + 12, 0, sw.ang, 'heavy');
+        } else {
+          const [px, py] = toWB(0, 26.0, 9.0);
+          spaceBeamSweeps.push({
+            sourceShip: wb, isFriendly: false, side: wb.side, beamColor: 'green',
+            x0: px, y0: py, x1: px + Math.cos(aimA) * 1240, y1: py + Math.sin(aimA) * 1240,
+            ang: aimA, halfWidth: 13,
+            age: 0, warnDur: 1.8, fireDur: 1.0, fadeDur: 0.55, tickCd: 0,
+          });
+        }
+        sfx.playBossWarning();
+      }
+
+      // C. Sweeping Anti-Aircraft Vulcan Curtain
+      if (wb.vulcanBurst > 0) {
+        wb.vulcanBurst -= dt;
+        wb.vulcanCd -= dt;
+        if (wb.vulcanCd <= 0) {
+          wb.vulcanCd = 0.14;
+          const sweep = Math.sin(state.time * 6.5) * 0.58;
+          const mounts = wb.shipId === 'ship_archangel'
+            ? [[4.49, -8.08, 4.08], [6.51, -14.76, 3.58], [4.44, -24.41, 4.08]]
+            : [[13.8, 14.3, 5.8], [17.8, 0.8, 5.6], [10.0, 4.0, 8.5]];
+          const m = mounts[wb.vulcanStep % mounts.length];
+          wb.vulcanStep++;
+          const [rx, ry, rz] = toWB( m[0], m[1], m[2]);
+          const [lx, ly, lz] = toWB(-m[0], m[1], m[2]);
+          const rA = wb.yaw - Math.PI * 0.5 + sweep;
+          const lA = wb.yaw + Math.PI * 0.5 - sweep;
+          projectiles.push({ type: 'enemy_bolt', friendly: false, vulcan: true, damage: 9, x: rx, y: ry, z: rz, vx: Math.cos(rA) * 320, vy: Math.sin(rA) * 320, vz: 0, age: 0, life: 0.95 });
+          projectiles.push({ type: 'enemy_bolt', friendly: false, vulcan: true, damage: 9, x: lx, y: ly, z: lz, vx: Math.cos(lA) * 320, vy: Math.sin(lA) * 320, vz: 0, age: 0, life: 0.95 });
+        }
+      } else {
+        wb.vulcanCd -= dt;
+        if (wb.vulcanCd <= 0) {
+          wb.vulcanBurst = 2.0;
+          wb.vulcanCd = 0.05;
+          wb.deployTimer = Math.max(wb.deployTimer, 2.4);
+        }
+      }
+    }
+  }
+
+  // 3. Update All Active Warship Mega-Particle Beams (Ground + Space!)
+  for (let i = spaceBeamSweeps.length - 1; i >= 0; i--) {
+    const sw = spaceBeamSweeps[i];
+    if (sw.age < sw.warnDur && sw.sourceShip && sw.sourceShip.hp <= 0) {
+      swapRemoveAt(spaceBeamSweeps, i);
+      continue;
+    }
+    sw.age += dt;
+    const totalDur = sw.warnDur + sw.fireDur + (sw.fadeDur || 0.55);
+    if (sw.age >= sw.warnDur && sw.age < sw.warnDur + sw.fireDur) {
+      if (sw.age - dt < sw.warnDur) {
+        if (!sw.isFriendly) state.shake = Math.min(9, state.shake + 4.2);
+        sfx.playBeamMagnum();
+      }
+      sw.tickCd -= dt;
+      if (sw.tickCd <= 0) {
+        sw.tickCd = 0.18;
+        const dx = sw.x1 - sw.x0, dy = sw.y1 - sw.y0;
+        const len2 = dx * dx + dy * dy || 1;
+        const distToLine = (px, py) => {
+          const u = clamp(((px - sw.x0) * dx + (py - sw.y0) * dy) / len2, 0, 1);
+          return Math.hypot(px - (sw.x0 + dx * u), py - (sw.y0 + dy * u));
+        };
+        if (!state.dying && mech.z < 25 && mech.invulnTimer <= 0 && distToLine(mech.x, mech.y) < sw.halfWidth + 9) {
+          damagePlayer(sw.isFriendly ? 58 : 75);
+        }
+        if (!sw.isFriendly && inSpace) {
+          for (const fsh of spaceFleet) {
+            if (!fsh.isFriendly || fsh.hp <= 0 || fsh.entering) continue;
+            if (distToLine(fsh.x, fsh.y) < sw.halfWidth + fsh.radius * 0.72) {
+              damageFriendlyShip(fsh, 64, fsh.x, fsh.y, fsh.z + 18);
             }
           }
         }
-      } else if (sw.age >= totalDur) {
-        swapRemoveAt(spaceBeamSweeps, i);
+        for (const en of destructibles) {
+          if (en.hp <= 0 || en === sw.sourceShip) continue;
+          if (!sw.isFriendly && (en.isEnemy || en.isWarship)) continue;
+          if ((en.z || 0) < 34 && distToLine(en.x, en.y) < sw.halfWidth + (en.radius || 12)) {
+            const dmg = en.isBoss ? 24 : (en.isWhiteBase ? 30 : (en.isWarship ? 66 : (en.isEnemy ? 52 : 130)));
+            damageTarget(en, dmg, en.x, en.y, (en.z || 10) + 12, 0, sw.ang, 'heavy');
+          }
+        }
       }
+    } else if (sw.age >= totalDur) {
+      swapRemoveAt(spaceBeamSweeps, i);
     }
   }
 
@@ -8102,12 +8136,12 @@ function update(dt) {
       }
     }
     t.currentTarget = rivalTarget;
-    const focusWB = !rivalTarget && (whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && !whiteBaseEvent.retreating && whiteBaseEvent.x > 140 && whiteBaseEvent.x < WORLD_W - 140 && distMech > 175);
-    const tgtX = rivalTarget ? rivalTarget.x : (focusWB ? whiteBaseEvent.x : mech.x);
-    const tgtY = rivalTarget ? rivalTarget.y : (focusWB ? whiteBaseEvent.y : mech.y);
-    const tgtVx = rivalTarget ? (rivalTarget.vx || 0) : (focusWB ? (whiteBaseEvent.dirX * whiteBaseEvent.cruiseSpd) : mech.vx);
-    const tgtVy = rivalTarget ? (rivalTarget.vy || 0) : (focusWB ? 0 : mech.vy);
-    t.targetZ = rivalTarget ? (rivalTarget.z || 0) : (focusWB ? (whiteBaseEvent.z + 10) : mech.z);
+    const focusWB = false;
+    const tgtX = rivalTarget ? rivalTarget.x : mech.x;
+    const tgtY = rivalTarget ? rivalTarget.y : mech.y;
+    const tgtVx = rivalTarget ? (rivalTarget.vx || 0) : mech.vx;
+    const tgtVy = rivalTarget ? (rivalTarget.vy || 0) : mech.vy;
+    t.targetZ = rivalTarget ? (rivalTarget.z || 0) : mech.z;
     const dxP = tgtX - t.x, dyP = tgtY - t.y;
     const distP = Math.hypot(dxP, dyP) || 1;
     const angToPlayer = Math.atan2(dyP, dxP);
@@ -8959,8 +8993,9 @@ function update(dt) {
               break;
             }
           }
-          if (whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && (p.x - whiteBaseEvent.x) ** 2 + (p.y - whiteBaseEvent.y) ** 2 < 68 * 68) {
-            damageFriendlyShip(whiteBaseEvent, p.damage || 16, p.x, p.y, p.z);
+          const hitWB = bossShipEvents.find((b) => b.isFriendly && b.hp > 0 && (p.x - b.x) ** 2 + (p.y - b.y) ** 2 < 68 * 68);
+          if (hitWB) {
+            damageFriendlyShip(hitWB, p.damage || 16, p.x, p.y, p.z);
             reachedGoal = true;
             break;
           }
@@ -9041,7 +9076,8 @@ function update(dt) {
         const rLim = t.radius + radBonus;
         const adx = p.x - t.x, ady = p.y - t.y;
         if (adx > rLim || adx < -rLim || ady > rLim || ady < -rLim) continue;
-        if (adx * adx + ady * ady < rLim * rLim && p.z >= t.z - 4 && p.z <= t.z + t.height + 6) {
+        const zMin = t.isWarship ? (t.z - 28) : (t.z - 4);
+        if (adx * adx + ady * ady < rLim * rLim && p.z >= zMin && p.z <= t.z + t.height + 6) {
           const pk = p.dmgKind || (p.type === 'missile' ? 'sub' : 'primary');
           const hitDmg = (p.fromWarship && t.isWhiteBase) ? 40 : ((p.fromWarship && t.isWarship && p.shipDamage) ? p.shipDamage : p.damage);
           damageTarget(t, hitDmg, p.x, p.y, p.z, p.type === 'bazooka_rocket' ? 160 : (p.type === 'missile' ? 65 : 14), Math.atan2(p.vy, p.vx), pk, !!p.isCrit);
@@ -9102,8 +9138,9 @@ function update(dt) {
           }
         }
       }
-      if (!hit && whiteBaseEvent && whiteBaseEvent.isFriendly && whiteBaseEvent.hp > 0 && Math.hypot(p.x - whiteBaseEvent.x, p.y - whiteBaseEvent.y) < whiteBaseEvent.radius) {
-        damageFriendlyShip(whiteBaseEvent, p.damage || 16, p.x, p.y, p.z);
+      const hitWB = bossShipEvents.find((b) => b.isFriendly && b.hp > 0 && Math.hypot(p.x - b.x, p.y - b.y) < b.radius);
+      if (!hit && hitWB) {
+        damageFriendlyShip(hitWB, p.damage || 16, p.x, p.y, p.z);
         if (p.type === 'tank_shell' || p.type === 'bazooka_rocket' || p.type === 'missile') {
           spawnMetalSlugExplosion(p.x, p.y, p.z, false);
         }
@@ -9664,88 +9701,200 @@ const _frameObj = {
   maxLights: 16, maxParticles: MAX_PARTICLES, grassDrawCount: 64000,
 };
 
-// Smooth ease envelope (0 -> 1 -> 1 -> 0) over a 3.0s Hangar Weapon Demo for White Base hatches & cannons!
-function getWhiteBaseHangarDeploy() {
-  if (state.hangarAction !== 'attack' || state.hangarAttackTimer <= 0) return { main: 0, mega: 0, firing: 0, beamPower: 0, tDemo: 0 };
-  const tDemo = clamp(state.time - state.hangarAttackStart, 0, 3.0);
-  const openT = clamp(tDemo / 0.50, 0, 1);
-  const closeT = clamp((3.0 - tDemo) / 0.50, 0, 1);
-  const env = Math.min(openT, closeT);
-  const smooth = env * env * (3 - 2 * env);
-  const firing = (tDemo >= 0.50 && tDemo <= 2.35) ? 1 : 0;
-  // Continuous 1.0s full-power Mega-Particle Beam (0.50s..1.50s) + 0.85s smooth fade-out (1.50s..2.35s)!
-  let beamPower = 0;
-  if (tDemo >= 0.50 && tDemo < 1.50) {
-    beamPower = clamp((tDemo - 0.50) / 0.10, 0, 1);
-  } else if (tDemo >= 1.50 && tDemo < 2.35) {
-    beamPower = clamp(1 - (tDemo - 1.50) / 0.85, 0, 1);
-  }
-  const w = state.hangarWeapon;
-  return {
-    main: (w === 'wb_880' || w === 'wb_all') ? smooth : 0,
-    mega: (w === 'wb_mega' || w === 'wb_all') ? smooth : 0,
-    firing,
-    beamPower: (w === 'wb_mega' || w === 'wb_all') ? beamPower : 0,
-    tDemo,
-  };
+function ss01(x) {
+  const c = clamp(x, 0, 1);
+  return c * c * (3 - 2 * c);
 }
 
-// Unified Sculta-GLB Space Model Drawer (supports Ball, Oggo, Salamis, Magellan, Musai, Chibe, and White Base's 9 articulated weapon groups!)
+// Smooth deploy envelope for all 5 SEED warships in Hangar Showcase!
+function getSeedShipHangarRig(modelId) {
+  const idle = {
+    gott: 0, loh1: 0, loh2: 0, valExt: 0, valRot: 0, cat: 0, ciws: 0, helldart: 0,
+    hatch: 0, main: 0, pod: 0, meteor: 0, sub: 0, missile: 0, hangar: 0, vls: 0, bow: 0, flank: 0,
+    firing: 0, beamPower: 0, tDemo: 0,
+  };
+  if (state.hangarAction !== 'attack' || state.hangarAttackTimer <= 0) return idle;
+  const dur = Math.max(1.8, state.hangarAttackDur || 2.4);
+  const tDemo = clamp(state.time - state.hangarAttackStart, 0, dur);
+  const openT = ss01(tDemo / 0.45);
+  const closeT = ss01((dur - tDemo) / 0.45);
+  const env = Math.min(openT, closeT);
+  const fireStart = 0.48;
+  const fireEnd = dur - 0.55;
+  const firing = (tDemo >= fireStart && tDemo <= fireEnd) ? 1 : 0;
+  let beamPower = 0;
+  if (tDemo >= fireStart && tDemo < fireEnd - 0.35) beamPower = clamp((tDemo - fireStart) / 0.12, 0, 1);
+  else if (tDemo >= fireEnd - 0.35 && tDemo < fireEnd) beamPower = clamp((fireEnd - tDemo) / 0.35, 0, 1);
+  const w = state.hangarWeapon;
+  const rig = { ...idle, firing, beamPower, tDemo };
+  if (modelId === 'ship_archangel') {
+    if (w === 'aa_gott' || w === 'aa_all') rig.gott = env;
+    if (w === 'aa_loh'  || w === 'aa_all') { rig.loh1 = Math.min(ss01(tDemo / 0.36), closeT); rig.loh2 = Math.min(ss01((tDemo - 0.22) / 0.36), closeT); }
+    if (w === 'aa_val'  || w === 'aa_all') { rig.valExt = Math.min(ss01(tDemo / 0.32), closeT); rig.valRot = Math.min(ss01((tDemo - 0.18) / 0.40), closeT); }
+    if (w === 'aa_all') { rig.ciws = env; rig.helldart = env; rig.cat = env; }
+  } else if (modelId === 'ship_eternal') {
+    if (w === 'et_main' || w === 'et_all') rig.main = env;
+    if (w === 'et_meteor' || w === 'et_all') rig.meteor = env;
+    if (w === 'et_miss' || w === 'et_all') rig.pod = env;
+    if (w === 'et_all') rig.hatch = env;
+  } else if (modelId === 'ship_nazca') {
+    if (w === 'nz_main' || w === 'nz_all') rig.main = env;
+    if (w === 'nz_sub'  || w === 'nz_all') rig.sub = env;
+    if (w === 'nz_miss' || w === 'nz_all') rig.missile = env;
+    if (w === 'nz_all') rig.hangar = env;
+  } else if (modelId === 'ship_agamemnon') {
+    if (w === 'ag_main' || w === 'ag_all') rig.main = env;
+    if (w === 'ag_vls'  || w === 'ag_all') rig.vls = env;
+    if (w === 'ag_ciws' || w === 'ag_all') rig.ciws = env;
+    if (w === 'ag_all') rig.cat = env;
+  } else if (modelId === 'ship_nelson') {
+    if (w === 'nl_main' || w === 'nl_all') rig.main = env;
+    if (w === 'nl_bow'  || w === 'nl_all') { rig.bow = env; rig.flank = env; }
+  }
+  return rig;
+}
+
+function getSeedShipGroupTransform(modelId, group, rig, recoil = 0) {
+  let tx = 0, ty = 0, tz = 0, rotX = 0, rotY = 0, rotZ = 0, p0 = [0, 0, 0], pExt = [0, 0, 0];
+  if (modelId === 'ship_archangel') {
+    const gH = ss01((rig.gott || 0) / 0.25) * (1 - ss01(((rig.gott || 0) - 0.58) / 0.24));
+    const gE = ss01(((rig.gott || 0) - 0.18) / 0.38);
+    const gX = ss01(((rig.gott || 0) - 0.72) / 0.28);
+    const hdS = ss01((rig.helldart || 0) / 0.48), hdP = ss01(((rig.helldart || 0) - 0.32) / 0.68);
+    const hdR = 52.0 * Math.PI / 180;
+    if (group === 'gottfried_hatch_ro' || group === 'gottfried_hatch_li') { tx =  2.75 * gH; tz = 0.08 * gH; }
+    else if (group === 'gottfried_hatch_ri' || group === 'gottfried_hatch_lo') { tx = -2.75 * gH; tz = 0.08 * gH; }
+    else if (group === 'gottfried_l' || group === 'gottfried_r') { tz = 4.65 * gE; }
+    else if (group === 'gottfried_barrel_l' || group === 'gottfried_barrel_r') { ty = 2.75 * gX - recoil * 1.1; tz = 4.65 * gE; }
+    else if (group === 'lohengrin_hatch_ld' || group === 'lohengrin_hatch_rd') { ty = 2.40 * (rig.loh1 || 0); tz = -2.85 * (rig.loh1 || 0); }
+    else if (group === 'lohengrin_hatch_lu' || group === 'lohengrin_hatch_ru') {
+      const s = group.endsWith('ru') ? 1 : -1;
+      p0 = [s * 14.05, 38.69, -5.80]; pExt = p0; rotX = (26.0 * Math.PI / 180) * (rig.loh1 || 0);
+    } else if (group === 'lohengrin_l' || group === 'lohengrin_r') { ty = 9.20 * (rig.loh2 || 0) - recoil * 0.9; tz = 2.75 * (rig.loh2 || 0); }
+    else if (group === 'valiant_arm_r') tx =  4.60 * (rig.valExt || 0);
+    else if (group === 'valiant_arm_l') tx = -4.60 * (rig.valExt || 0);
+    else if (group === 'valiant_r') { p0 = [ 19.35, -20.62, -4.45]; pExt = [ 19.35 + 5.65 * (rig.valExt || 0), -20.62 - recoil * (rig.valRot || 0), -4.45]; rotZ =  Math.PI * (rig.valRot || 0); }
+    else if (group === 'valiant_l') { p0 = [-19.35, -20.62, -4.45]; pExt = [-19.35 - 5.65 * (rig.valExt || 0), -20.62 - recoil * (rig.valRot || 0), -4.45]; rotZ = -Math.PI * (rig.valRot || 0); }
+    else if (group === 'catapult_hatch_r') { p0 = [14.05, 20.85, 4.11]; pExt = p0; rotX = (30.44 * Math.PI / 180) * ss01((rig.cat || 0) / 0.42); }
+    else if (group === 'catapult_rail_rear_r') { const cr = ss01(((rig.cat || 0) - 0.32) / 0.68); ty = 16.50 * cr; tz = 1.60 * cr; }
+    else if (group === 'catapult_rail_front_r') { const cr = ss01(((rig.cat || 0) - 0.32) / 0.68); ty = 30.50 * cr; tz = 1.65 * cr; }
+    else if (group === 'ciws_up') tz =  1.25 * (rig.ciws || 0);
+    else if (group === 'ciws_dn') tz = -1.20 * (rig.ciws || 0);
+    else if (group === 'helldart_shutter_ro') { p0 = [ 18.42, 0, 6.18]; pExt = p0; rotY =  hdR * hdS; }
+    else if (group === 'helldart_shutter_ri') { p0 = [ 18.42, 0, 6.18]; pExt = p0; rotY = -hdR * hdS; }
+    else if (group === 'helldart_shutter_lo') { p0 = [-18.42, 0, 6.18]; pExt = p0; rotY = -hdR * hdS; }
+    else if (group === 'helldart_shutter_li') { p0 = [-18.42, 0, 6.18]; pExt = p0; rotY =  hdR * hdS; }
+    else if (group === 'helldart_pod_ro' || group === 'helldart_pod_li') tx =  2.65 * hdP;
+    else if (group === 'helldart_pod_lo' || group === 'helldart_pod_ri') tx = -2.65 * hdP;
+  } else if (modelId === 'ship_eternal') {
+    if (group === 'catapult_hatch_r') { p0 = [3.40, 0, 8.15]; pExt = p0; rotY = (62.0 * Math.PI / 180) * (rig.hatch || 0); }
+    else if (group === 'catapult_hatch_l') { p0 = [-3.40, 0, 8.15]; pExt = p0; rotY = -(62.0 * Math.PI / 180) * (rig.hatch || 0); }
+    else if (group === 'main_cannon') { p0 = [0, 4.00, 11.60]; pExt = p0; rotX = (8.0 * Math.PI / 180) * (rig.main || 0); }
+    else if (group === 'main_barrel') {
+      const ang = (8.0 * Math.PI / 180) * (rig.main || 0);
+      const ext = 1.80 * (rig.main || 0) - recoil * 1.2;
+      p0 = [0, 4.00, 11.60]; pExt = [0, 4.00 + Math.cos(ang) * ext, 11.60 + Math.sin(ang) * ext]; rotX = ang;
+    } else if (group === 'pod_hatch_l' || group === 'pod_hatch_r') ty = -10.50 * (rig.pod || 0);
+    else if (group === 'meteor_arm_r') tx =  2.20 * (rig.meteor || 0);
+    else if (group === 'meteor_arm_l') tx = -2.20 * (rig.meteor || 0);
+    else if (group === 'meteor_r') { tx =  4.40 * (rig.meteor || 0); ty = 3.60 * (rig.meteor || 0) - recoil * 1.0; }
+    else if (group === 'meteor_l') { tx = -4.40 * (rig.meteor || 0); ty = 3.60 * (rig.meteor || 0) - recoil * 1.0; }
+  } else if (modelId === 'ship_nazca') {
+    if (group === 'main_cannon_r' || group === 'main_cannon_l') {
+      const s = group.endsWith('_r') ? 1 : -1;
+      p0 = [s * 4.55, 20.50, -5.10]; pExt = p0; rotX = (8.0 * Math.PI / 180) * (rig.main || 0);
+    } else if (group === 'main_barrel_r' || group === 'main_barrel_l') {
+      const s = group.endsWith('_r') ? 1 : -1;
+      const ang = (8.0 * Math.PI / 180) * (rig.main || 0), ext = 2.60 * (rig.main || 0) - recoil * 1.2;
+      p0 = [s * 4.55, 20.50, -5.10]; pExt = [s * 4.55, 20.50 + Math.cos(ang) * ext, -5.10 + Math.sin(ang) * ext]; rotX = ang;
+    } else if (group === 'sub_turret_r' || group === 'sub_turret_l') {
+      const s = group.endsWith('_r') ? 1 : -1;
+      p0 = [s * 10.60, -3.20, 10.35]; pExt = p0; rotX = (8.0 * Math.PI / 180) * (rig.sub || 0);
+    } else if (group === 'sub_barrel_r' || group === 'sub_barrel_l') {
+      const s = group.endsWith('_r') ? 1 : -1;
+      const ang = (8.0 * Math.PI / 180) * (rig.sub || 0), ext = 1.40 * (rig.sub || 0) - recoil * 0.9;
+      p0 = [s * 10.60, -3.20, 10.35]; pExt = [s * 10.60, -3.20 + Math.cos(ang) * ext, 10.35 + Math.sin(ang) * ext]; rotX = ang;
+    } else if (group === 'missile_lid_ru') { tx =  1.279 * (rig.missile || 0); ty =  0.197 * (rig.missile || 0); tz =  2.080 * (rig.missile || 0); }
+    else if (group === 'missile_lid_lu')   { tx = -1.279 * (rig.missile || 0); ty =  0.197 * (rig.missile || 0); tz =  2.080 * (rig.missile || 0); }
+    else if (group === 'missile_lid_rd')   { tx = -0.587 * (rig.missile || 0); ty = -0.090 * (rig.missile || 0); tz = -2.377 * (rig.missile || 0); }
+    else if (group === 'missile_lid_ld')   { tx =  0.587 * (rig.missile || 0); ty = -0.090 * (rig.missile || 0); tz = -2.377 * (rig.missile || 0); }
+    else if (group === 'hangar_door_r') { p0 = [0, 4.20, 5.65]; pExt = p0; rotZ = -(68.0 * Math.PI / 180) * (rig.hangar || 0); }
+    else if (group === 'hangar_door_l') { p0 = [0, 4.20, 5.65]; pExt = p0; rotZ =  (68.0 * Math.PI / 180) * (rig.hangar || 0); }
+    else if (group === 'catapult_shuttle') { ty = 17.50 * (rig.hangar || 0); tz = -2.15 * (rig.hangar || 0); }
+  } else if (modelId === 'ship_agamemnon') {
+    if (group === 'main_turret_r' || group === 'main_turret_l') {
+      const s = group.endsWith('_r') ? 1 : -1;
+      p0 = [s * 9.20, 9.80, 7.216]; pExt = p0; rotX = (10.0 * Math.PI / 180) * (rig.main || 0);
+    } else if (group === 'main_barrel_r' || group === 'main_barrel_l') {
+      const s = group.endsWith('_r') ? 1 : -1;
+      const ang = (10.0 * Math.PI / 180) * (rig.main || 0), ext = 2.10 * (rig.main || 0) - recoil * 1.1;
+      p0 = [s * 9.20, 9.80, 7.216]; pExt = [s * 9.20, 9.80 + Math.cos(ang) * ext, 7.216 + Math.sin(ang) * ext]; rotX = ang;
+    } else if (group === 'catapult_door_r') { tx =  2.60 * (rig.cat || 0); ty = -6.80 * (rig.cat || 0); }
+    else if (group === 'catapult_door_l')   { tx = -2.60 * (rig.cat || 0); ty = -6.80 * (rig.cat || 0); }
+    else if (group === 'vls_hatch_r' || group === 'vls_hatch_l') {
+      const s = group.endsWith('_r') ? 1 : -1;
+      p0 = [s * 4.65, 26.20, 5.234]; pExt = p0; rotY = -s * (76.0 * Math.PI / 180) * (rig.vls || 0);
+    } else if (group === 'ciws_turrets') tz = 0.90 * (rig.ciws || 0);
+  } else if (modelId === 'ship_nelson') {
+    const mAng = (10.0 * Math.PI / 180) * (rig.main || 0), mExt = 1.80 * (rig.main || 0) - recoil * 1.0;
+    const bAng = (10.0 * Math.PI / 180) * (rig.bow || 0),  bExt = 1.40 * (rig.bow || 0)  - recoil * 0.9;
+    if (group === 'main_turret_dorsal' || group === 'main_barrel_dorsal') {
+      p0 = [0, -12.5, 10.703]; rotX = mAng;
+      const ext = group.includes('barrel') ? mExt : 0;
+      pExt = [0, -12.5 + Math.cos(mAng) * ext, 10.703 + Math.sin(mAng) * ext];
+    } else if (group === 'main_turret_aft' || group === 'main_barrel_aft') {
+      p0 = [0, -31.5, 10.901]; rotX = -mAng;
+      const ext = group.includes('barrel') ? -mExt : 0;
+      pExt = [0, -31.5 + Math.cos(rotX) * ext, 10.901 + Math.sin(rotX) * ext];
+    } else if (group === 'main_turret_ventral' || group === 'main_barrel_ventral') {
+      p0 = [0, -16.0, -8.889]; rotX = -mAng;
+      const ext = group.includes('barrel') ? mExt : 0;
+      pExt = [0, -16.0 + Math.cos(rotX) * ext, -8.889 + Math.sin(rotX) * ext];
+    } else if (group === 'bow_turret' || group === 'bow_barrel') {
+      p0 = [0, 21.5, 6.977]; rotX = bAng;
+      const ext = group.includes('barrel') ? bExt : 0;
+      pExt = [0, 21.5 + Math.cos(bAng) * ext, 6.977 + Math.sin(bAng) * ext];
+    } else if (group === 'flank_turrets_r' || group === 'flank_turrets_l') {
+      const s = group.endsWith('_r') ? 1 : -1;
+      p0 = [s * 8.15, -12.8, 7.36]; pExt = p0; rotX = (4.0 * Math.PI / 180) * (rig.flank || 0);
+    }
+  }
+  return { tx, ty, tz, rotX, rotY, rotZ, p0, pExt };
+}
+
+// Unified Sculta-GLB Space Model Drawer for all 5 articulated SEED warships!
 function pushSpaceModelDraws(voxelDraws, modelId, x, y, z, yaw, scale = 1.0, opts = {}) {
   const mdl = spaceModels[modelId];
   if (!mdl) return;
-  const rot = buildRot3(yaw - Math.PI * 0.5);
+  const shipRot = buildRot3(yaw - Math.PI * 0.5);
   const hitFlash = opts.hitFlash || 0;
-  const dMain = opts.wbMainDeploy || 0;
-  const dMega = opts.wbMegaDeploy || 0;
   const recoil = opts.recoil || 0;
-  const turretRot = opts.turretYaw !== undefined ? buildRot3(opts.turretYaw - Math.PI * 0.5) : rot;
+  const rig = opts.rig || null;
+  const turretRot = opts.turretYaw !== undefined ? buildRot3(opts.turretYaw - Math.PI * 0.5) : shipRot;
 
   for (let i = 0; i < mdl.list.length; i++) {
     const { group, mesh } = mdl.list[i];
-    let lx = 0, ly = 0, lz = 0;
-    let useRot = rot;
+    let useRot = shipRot;
     let dx = 0, dy = 0, dz = 0;
-    let pivoted = false;
-    if (modelId === 'ship_whitebase') {
-      if (group === 'hatch_main_l') lx = -3.15 * dMain;
-      else if (group === 'hatch_main_r') lx = 3.15 * dMain;
-      else if (group === 'cannon_main') {
-        ly = 6.0 * dMain - recoil * 1.4; lz = 4.6 * dMain;
-        if (opts.wbMainYaw !== undefined && dMain > 0.35) {
-          useRot = buildRot3(opts.wbMainYaw - Math.PI * 0.5);
-          const pShip = transformVec3(rot, 0, (7.6 + ly) * scale, (3.8 + lz) * scale);
-          const pRaw  = transformVec3(useRot, 0, 7.6 * scale, 3.8 * scale);
-          dx = pShip.x - pRaw.x; dy = pShip.y - pRaw.y; dz = pShip.z - pRaw.z;
-          pivoted = true;
-        }
-      } else if (group === 'shield_l_u' || group === 'shield_r_u') lz = 4.6 * dMega;
-      else if (group === 'shield_l_d' || group === 'shield_r_d') lz = -4.2 * dMega;
-      else if (group === 'mega_l') {
-        lx = -7.6 * dMega; ly = -recoil * 0.8;
-        if (opts.wbMegaYawL !== undefined && dMega > 0.45) {
-          useRot = buildRot3(opts.wbMegaYawL - Math.PI * 0.5);
-          const pShip = transformVec3(rot, (-15.6 + lx) * scale, 2.0 * scale, 7.6 * scale);
-          const pRaw  = transformVec3(useRot, -15.6 * scale, 2.0 * scale, 7.6 * scale);
-          dx = pShip.x - pRaw.x; dy = pShip.y - pRaw.y; dz = pShip.z - pRaw.z;
-          pivoted = true;
-        }
-      } else if (group === 'mega_r') {
-        lx = 7.6 * dMega; ly = -recoil * 0.8;
-        if (opts.wbMegaYawR !== undefined && dMega > 0.45) {
-          useRot = buildRot3(opts.wbMegaYawR - Math.PI * 0.5);
-          const pShip = transformVec3(rot, (15.6 + lx) * scale, 2.0 * scale, 7.6 * scale);
-          const pRaw  = transformVec3(useRot, 15.6 * scale, 2.0 * scale, 7.6 * scale);
-          dx = pShip.x - pRaw.x; dy = pShip.y - pRaw.y; dz = pShip.z - pRaw.z;
-          pivoted = true;
-        }
+    if (rig && group !== 'hull' && group !== 'bridge' && group !== 'wing' && group !== 'engine') {
+      const tf = getSeedShipGroupTransform(modelId, group, rig, recoil);
+      const hasRot = tf.rotX !== 0 || tf.rotY !== 0 || tf.rotZ !== 0;
+      if (hasRot) {
+        const localRot = buildRot3(tf.rotZ, tf.rotX, tf.rotY);
+        const rp = transformVec3(localRot, tf.p0[0], tf.p0[1], tf.p0[2]);
+        const ldx = (tf.pExt[0] - rp.x + tf.tx) * scale;
+        const ldy = (tf.pExt[1] - rp.y + tf.ty) * scale;
+        const ldz = (tf.pExt[2] - rp.z + tf.tz) * scale;
+        const wOff = transformVec3(shipRot, ldx, ldy, ldz);
+        dx = wOff.x; dy = wOff.y; dz = wOff.z;
+        useRot = mulRot3(shipRot, localRot);
+      } else if (tf.tx !== 0 || tf.ty !== 0 || tf.tz !== 0) {
+        const wOff = transformVec3(shipRot, tf.tx * scale, tf.ty * scale, tf.tz * scale);
+        dx = wOff.x; dy = wOff.y; dz = wOff.z;
       }
     } else if ((modelId === 'ball' || modelId === 'oggo') && group === 'turret') {
       useRot = turretRot;
-      ly = -recoil * 1.2;
-    }
-    if (!pivoted && (lx !== 0 || ly !== 0 || lz !== 0)) {
-      const off = transformVec3(useRot, lx * scale, ly * scale, lz * scale);
+      const off = transformVec3(useRot, 0, -recoil * 1.2 * scale, 0);
       dx = off.x; dy = off.y; dz = off.z;
     }
     voxelDraws.push({ mesh, x: x + dx, y: y + dy, z: z + dz, rot: useRot, voxelSize: scale, hitFlash });
@@ -9808,21 +9957,13 @@ function buildRenderFrame() {
       }
       shadows.push({ x: hx, y: hy, z: 22, radius: 22 });
     } else if (item.isSpaceUnit && spaceModels[item.id]) {
-      const sc = item.hangarScale || 0.72;
-      let wbDep = { main: 0, mega: 0, firing: 0, tDemo: 0 };
+      const sc = item.hangarScale || 0.62;
+      const rig = item.isShip ? getSeedShipHangarRig(item.id) : null;
       let recoil = 0;
-      if (item.id === 'ship_whitebase') {
-        wbDep = getWhiteBaseHangarDeploy();
-        if (wbDep.firing && (state.hangarWeapon === 'wb_880' || state.hangarWeapon === 'wb_all')) {
-          recoil = Math.max(0, 1 - ((wbDep.tDemo % 0.65) * 4.5));
-        }
-      } else if (state.hangarAction === 'attack' && state.hangarAttackTimer > 0) {
-        const td = Math.max(0, state.time - state.hangarAttackStart);
-        recoil = Math.max(0, 1 - ((td % 0.45) * 6.0));
+      if (rig && rig.firing) {
+        recoil = Math.max(0, 1 - ((rig.tDemo % 0.55) * 5.0));
       }
-      pushSpaceModelDraws(voxelDraws, item.id, hx, hy, hz, ang, sc, {
-        wbMainDeploy: wbDep.main, wbMegaDeploy: wbDep.mega, recoil,
-      });
+      pushSpaceModelDraws(voxelDraws, item.id, hx, hy, hz, ang, sc, { rig, recoil });
       if (item.isShip) {
         lights.push({ x: hx - Math.cos(ang) * 28, y: hy - Math.sin(ang) * 28, z: hz + 6, r: 0.45, g: 0.78, b: 1.0, radius: 95, intensity: 0.75 });
       }
@@ -9903,7 +10044,7 @@ function buildRenderFrame() {
     return _frameObj;
   }
 
-  // === A BAOA QU OPPOSING 2x CAPITAL SHIP BATTLE LINES & WHITE BASE BOSS EVENT ===
+  // === OPPOSING SPACE FLEETS & GROUND+SPACE BOSS WARSHIPS (Archangel / Eternal / Nazca / Agamemnon / Nelson) ===
   if (activeSpaceMode) {
     for (let i = 0; i < spaceFleet.length; i++) {
       const sh = spaceFleet[i];
@@ -9913,19 +10054,21 @@ function buildRenderFrame() {
         hitFlash: sh.hitFlash || 0,
       });
     }
-    if (whiteBaseEvent && whiteBaseEvent.hp > 0) {
-      const wb = whiteBaseEvent;
-      if (Math.abs(wb.x - camX) <= cullX + 185 && Math.abs(wb.y - camY) <= cullY + 195) {
-        pushSpaceModelDraws(voxelDraws, wb.shipId || 'ship_whitebase', wb.x, wb.y, wb.z, wb.yaw, wb.scale, {
-          hitFlash: wb.hitFlash || 0,
-          wbMainDeploy: wb.wbMainDeploy || 0,
-          wbMegaDeploy: wb.wbMegaDeploy || 0,
-          wbMainYaw: wb.mainAimYaw,
-          wbMegaYawL: wb.megaAimYawL,
-          wbMegaYawR: wb.megaAimYawR,
-        });
-      }
-    }
+  }
+  for (let i = 0; i < bossShipEvents.length; i++) {
+    const wb = bossShipEvents[i];
+    if (wb.hp <= 0) continue;
+    if (Math.abs(wb.x - camX) > cullX + 195 || Math.abs(wb.y - camY) > cullY + 205) continue;
+    const d = wb.deploy || 0;
+    const rig = {
+      gott: d, loh1: d, loh2: d, valExt: d, valRot: d, cat: d * 0.6, ciws: d, helldart: d,
+      hatch: d, main: d, pod: d, meteor: d, sub: d, missile: d, hangar: d * 0.7, vls: d, bow: d, flank: d,
+    };
+    pushSpaceModelDraws(voxelDraws, wb.shipId, wb.x, wb.y, wb.z, wb.yaw, wb.scale, {
+      hitFlash: wb.hitFlash || 0,
+      rig,
+    });
+    if (!activeSpaceMode) shadows.push({ x: wb.x, y: wb.y, z: 0, radius: 66 });
   }
 
   // === PLAY / TITLE BACKGROUND SCENE ===
@@ -10161,10 +10304,11 @@ function drawCockpitContacts(ctx,cx,radCy,rxR,ryR) {
       ctx.fillRect(cx + dx * rxR - wB * 0.5, radCy + dy * ryR - s(1.6), wB, s(3.2));
     }
   }
-  if (isSpaceMap() && whiteBaseEvent && whiteBaseEvent.hp > 0 && !whiteBaseEvent.retreating) {
-    const dx = clamp((whiteBaseEvent.x - mech.x) / range, -0.94, 0.94);
-    const dy = clamp((whiteBaseEvent.y - mech.y) / range, -0.94, 0.94);
-    ctx.fillStyle = '#ff9848';
+  for (const bs of bossShipEvents) {
+    if (bs.hp <= 0 || bs.retreating) continue;
+    const dx = clamp((bs.x - mech.x) / range, -0.94, 0.94);
+    const dy = clamp((bs.y - mech.y) / range, -0.94, 0.94);
+    ctx.fillStyle = bs.shipId === 'ship_eternal' ? '#ff82b2' : '#ff9848';
     ctx.fillRect(cx + dx * rxR - s(3), radCy + dy * ryR - s(2), s(6), s(4));
   }
   for (const pk of pickups) {
@@ -10219,6 +10363,20 @@ function drawBattleCockpit(coreWidth, slots, waveInfo) {
       icon: slot.empty || !slot.art ? null : HUD_WEAPON_IMGS[slot.art],
     })),
   });
+}
+
+function drawYellowRailgunBeam(ctx, tail, head, wScale, alpha = 1) {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; ctx.globalAlpha = alpha;
+  ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(head.x, head.y);
+  ctx.lineWidth = wScale * 4.2; ctx.strokeStyle = 'rgba(255, 192, 18, 0.26)'; ctx.stroke();
+  ctx.lineWidth = wScale * 2.2; ctx.strokeStyle = 'rgba(255, 222, 56, 0.72)'; ctx.stroke();
+  ctx.lineWidth = wScale * 1.25; ctx.strokeStyle = '#ffe048'; ctx.stroke();
+  ctx.lineWidth = wScale * 0.58; ctx.strokeStyle = '#fffef0'; ctx.stroke();
+  ctx.fillStyle = 'rgba(255, 214, 48, 0.58)';
+  ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 2.2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 0.95, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
 function drawGreenCannonBeam(ctx, tail, head, wScale, alpha = 1) {
@@ -10949,21 +11107,14 @@ function drawHud(frame) {
     }
     ctx.restore();
   }
-  // ALL 5 UC WARSHIPS: Continuous 1.0s Long-Exposure Mega-Particle Beams + Slow Graceful Fade-Out (locked to exact 3D turret barrel tips!)
-  // E.F.S.F. (White Base, Salamis, Magellan) = Pink | ZEON (Musai, Chibe) = Emerald Green!
+  // ALL 5 SEED WARSHIPS: Continuous Live Weapon Beams in Hangar Showcase (Green / SEED Red-White / Yellow)
   if (state.mode === 'hangar' && state.hangarAction === 'attack' && state.hangarAttackTimer > 0) {
     const hItem = HANGAR_CATALOG[state.hangarIdx];
     if (hItem?.isShip) {
-      const tDemo = clamp(state.time - state.hangarAttackStart, 0, 3.0);
-      let power = 0;
-      if (hItem.id === 'ship_whitebase') {
-        power = getWhiteBaseHangarDeploy().beamPower;
-      } else {
-        // 0.05s..1.05s = 1.0s full-power hold; 1.05s..1.90s = slow smooth fade-out!
-        if (tDemo >= 0.05 && tDemo < 1.05) power = clamp((tDemo - 0.05) / 0.10, 0, 1);
-        else if (tDemo >= 1.05 && tDemo < 1.90) power = clamp(1 - (tDemo - 1.05) / 0.85, 0, 1);
-      }
+      const sRig = getSeedShipHangarRig(hItem.id);
+      const power = sRig.beamPower;
       if (power > 0.02) {
+        const w = state.hangarWeapon;
         const ang = state.hangarAngle;
         const rotH = buildRot3(ang - Math.PI * 0.5);
         const sc = hItem.hangarScale || 0.62;
@@ -10972,53 +11123,56 @@ function drawHud(frame) {
           const v = transformVec3(rotH, lx * sc, ly * sc, lz * sc);
           return [hx + v.x, hy + v.y, hz + v.z];
         };
-        const isZeonShip = hItem.id === 'ship_musai' || hItem.id === 'ship_chibe';
-        const cOut = isZeonShip ? 'rgba(42,255,112,0.40)' : 'rgba(255,44,160,0.40)';
-        const cIn  = isZeonShip ? '#58ff8a' : '#ff64c4';
-        const cCore = isZeonShip ? '#f2fff6' : '#ffffff';
-        // Exact 3D turret barrel tips computed directly from build_uc_warships.py & build_whitebase.py!
-        const barrels = hItem.id === 'ship_whitebase'
-          ? [[-24.35, 9.35, 7.8], [-22.05, 9.35, 7.8], [22.05, 9.35, 7.8], [24.35, 9.35, 7.8]]
-          : (hItem.id === 'ship_salamis'
-            ? [[0, 33.2, 6.85]]
-            : (hItem.id === 'ship_magellan'
-              ? [[-0.92, 49.8, 5.64], [0.92, 49.8, 5.64], [-0.83, 22.5, 9.40], [0.83, 22.5, 9.40]]
-              : (hItem.id === 'ship_musai'
-                ? [[-1.11, 12.95, 7.95], [1.11, 12.95, 7.95], [-1.11, 3.95, 12.35], [1.11, 3.95, 12.35], [-1.11, -5.05, 17.35], [1.11, -5.05, 17.35]]
-                : [[-1.24, 40.5, 9.20], [0, 40.5, 9.20], [1.24, 40.5, 9.20]]))); // Chibe 3-barrel heavy main turret!
-        const shimmer = 0.90 + 0.10 * Math.sin(state.time * 42);
-        const wMul = frame.zoom * (0.28 + 0.72 * power) * shimmer;
-        const beamLen = 175 * clamp((tDemo - (hItem.id === 'ship_whitebase' ? 0.50 : 0.05)) / 0.12, 0.2, 1.0);
-        ctx.save();
-        ctx.globalAlpha = power;
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.lineCap = 'round';
-        for (let bi = 0; bi < barrels.length; bi++) {
-          const [ox, oy, oz] = barrels[bi];
+        const shots = []; // { m: [x,y,z], color: 'green'|'seed'|'yellow', width }
+        if (hItem.id === 'ship_archangel') {
+          if (w === 'aa_gott' || w === 'aa_all') for (const x of [-15.88, -11.83, 11.83, 15.88]) shots.push({ m: [x, 12.73, 10.11], color: 'green', w: 1.5 });
+          if (w === 'aa_loh'  || w === 'aa_all') for (const s of [-1, 1]) shots.push({ m: [s * 14.05, 53.30, -9.15], color: 'seed', w: 2.9 });
+          if (w === 'aa_val'  || w === 'aa_all') for (const s of [-1, 1]) shots.push({ m: [s * 25.00, -10.49, -4.45], color: 'yellow', w: 1.3 });
+        } else if (hItem.id === 'ship_eternal') {
+          if (w === 'et_main'   || w === 'et_all') shots.push({ m: [0, 23.53, 14.90], color: 'green', w: 2.1 });
+          if (w === 'et_meteor' || w === 'et_all') {
+            for (const s of [-1, 1]) {
+              for (const az of [2.3, -1.3]) shots.push({ m: [s * 15.2, 61.6, az], color: 'seed', w: 2.3 });
+              for (const pz of [5.4, -4.4]) shots.push({ m: [s * 15.2, 57.6, pz], color: 'yellow', w: 1.25 });
+            }
+          }
+        } else if (hItem.id === 'ship_nazca') {
+          if (w === 'nz_main' || w === 'nz_all') for (const s of [-1, 1]) shots.push({ m: [s * 5.20, 50.8, -5.45], color: 'green', w: 2.6 });
+          if (w === 'nz_sub'  || w === 'nz_all') for (const s of [-1, 1]) for (const ox of [-0.66, 0.66]) shots.push({ m: [s * 10.60 + ox, 9.6, 12.1], color: 'green', w: 1.3 });
+        } else if (hItem.id === 'ship_agamemnon') {
+          if (w === 'ag_main' || w === 'ag_all') for (const s of [-1, 1]) for (const ox of [-0.85, 0.85]) shots.push({ m: [s * 9.20 + ox, 20.9, 8.15], color: 'green', w: 1.5 });
+        } else if (hItem.id === 'ship_nelson') {
+          if (w === 'nl_main' || w === 'nl_all') for (const ox of [-0.82, 0.82]) {
+            shots.push({ m: [ox, -1.2, 13.4], color: 'green', w: 1.7 });
+            shots.push({ m: [ox, -4.8, -11.4], color: 'green', w: 1.6 });
+          }
+          if (w === 'nl_bow' || w === 'nl_all') {
+            shots.push({ m: [0, 30.8, 9.4], color: 'green', w: 1.3 });
+            for (const s of [-1, 1]) for (const fy of [-4.5, -10.1]) for (const ox of [-0.36, 0.36]) shots.push({ m: [s * 8.15 + ox, fy, 8.1], color: 'green', w: 0.85 });
+          }
+        }
+        const beamLen = 175 * clamp((sRig.tDemo - 0.48) / 0.14, 0.25, 1.0);
+        for (let bi = 0; bi < shots.length; bi++) {
+          const sh = shots[bi];
+          const [ox, oy, oz] = sh.m;
           const p0 = toW(ox, oy, oz);
-          const p1 = toW(ox, oy + beamLen, oz + (hItem.id === 'ship_whitebase' ? 0 : 8.5));
+          const p1 = toW(ox, oy + beamLen, oz);
           const a = worldToScreen(p0[0], p0[1], p0[2], frame.camX, frame.camY, frame.zoom);
           const b = worldToScreen(p1[0], p1[1], p1[2], frame.camX, frame.camY, frame.zoom);
-          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
-          ctx.lineWidth = wMul * 4.4; ctx.strokeStyle = cOut; ctx.stroke();
-          ctx.lineWidth = wMul * 1.9; ctx.strokeStyle = cIn; ctx.stroke();
-          ctx.lineWidth = wMul * 0.80; ctx.strokeStyle = cCore; ctx.stroke();
-          ctx.fillStyle = cOut;
-          ctx.beginPath(); ctx.arc(a.x, a.y, wMul * 3.2, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = cCore;
-          ctx.beginPath(); ctx.arc(a.x, a.y, wMul * 1.2, 0, Math.PI * 2); ctx.fill();
+          const wS = frame.zoom * sh.w * (0.35 + 0.65 * power);
+          if (sh.color === 'seed') drawSeedRedWhiteCannonBeam(ctx, a, b, wS, state.time * 2.2 + bi, power);
+          else if (sh.color === 'yellow') drawYellowRailgunBeam(ctx, a, b, wS, power);
+          else drawGreenCannonBeam(ctx, a, b, wS, power);
         }
-        ctx.restore();
       }
     }
   }
-  // A Baoa Qu Live Opposing Warship Mega-Particle Beams (1.9s Warning -> 1.0s Full Continuous Beam -> 0.55s Slow Fade-Out!)
-  // Canon Colors: E.F.S.F. = Pink | ZEON = Emerald Green!
-  if (state.mode === 'playing' && isSpaceMap() && spaceBeamSweeps.length > 0) {
+  // Live Warship Mega-Beam Sweeps (Ground + Space! Supports green / seed red-white / yellow!)
+  if (state.mode === 'playing' && spaceBeamSweeps.length > 0) {
     for (const sw of spaceBeamSweeps) {
       const a = worldToScreen(sw.x0, sw.y0, 18, frame.camX, frame.camY, frame.zoom);
       const b = worldToScreen(sw.x1, sw.y1, 18, frame.camX, frame.camY, frame.zoom);
-      const isZeonBeam = sw.side === 'zeon';
+      const bCol = sw.beamColor || 'green';
       ctx.save();
       if (sw.age < sw.warnDur) {
         const frac = sw.age / sw.warnDur;
@@ -11027,16 +11181,20 @@ function drawHud(frame) {
         ctx.lineCap = 'butt';
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
         ctx.lineWidth = sw.halfWidth * 1.20 * frame.zoom;
-        ctx.strokeStyle = isZeonBeam
-          ? `rgba(48, 255, 128, ${((0.08 + 0.10 * flash) * warnAlpha).toFixed(3)})`
-          : `rgba(255, 48, 138, ${((0.09 + 0.12 * flash) * warnAlpha).toFixed(3)})`;
+        ctx.strokeStyle = bCol === 'seed'
+          ? `rgba(255, 48, 96, ${((0.10 + 0.12 * flash) * warnAlpha).toFixed(3)})`
+          : (bCol === 'yellow'
+            ? `rgba(255, 206, 56, ${((0.09 + 0.11 * flash) * warnAlpha).toFixed(3)})`
+            : `rgba(48, 255, 128, ${((0.08 + 0.10 * flash) * warnAlpha).toFixed(3)})`);
         ctx.stroke();
         ctx.setLineDash([12, 8]);
         ctx.lineDashOffset = -state.time * 85;
         ctx.lineWidth = Math.max(1.5, frame.zoom * 1.5);
-        ctx.strokeStyle = isZeonBeam
-          ? `rgba(98, 255, 158, ${((0.45 + 0.35 * flash) * warnAlpha).toFixed(3)})`
-          : `rgba(255, 118, 178, ${((0.45 + 0.35 * flash) * warnAlpha).toFixed(3)})`;
+        ctx.strokeStyle = bCol === 'seed'
+          ? `rgba(255, 130, 165, ${((0.50 + 0.35 * flash) * warnAlpha).toFixed(3)})`
+          : (bCol === 'yellow'
+            ? `rgba(255, 232, 118, ${((0.48 + 0.35 * flash) * warnAlpha).toFixed(3)})`
+            : `rgba(98, 255, 158, ${((0.45 + 0.35 * flash) * warnAlpha).toFixed(3)})`);
         ctx.stroke();
         ctx.setLineDash([]);
       } else {
@@ -11045,15 +11203,10 @@ function drawHud(frame) {
         const power = elapsedFire <= sw.fireDur
           ? clamp(elapsedFire / 0.08, 0.2, 1.0)
           : clamp(1 - (elapsedFire - sw.fireDur) / fadeDur, 0, 1);
-        const wBase = sw.halfWidth * 1.15 * frame.zoom * (0.30 + 0.70 * power) * (0.94 + 0.06 * Math.sin(state.time * 42));
-        const cOuter = isZeonBeam ? `rgba(38, 255, 110, ${(0.34 * power).toFixed(3)})` : `rgba(255, 36, 150, ${(0.34 * power).toFixed(3)})`;
-        const cMid   = isZeonBeam ? `rgba(92, 255, 148, ${(0.90 * power).toFixed(3)})` : `rgba(255, 96, 198, ${(0.90 * power).toFixed(3)})`;
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
-        ctx.lineWidth = wBase * 1.30; ctx.strokeStyle = cOuter; ctx.stroke();
-        ctx.lineWidth = wBase * 0.66; ctx.strokeStyle = cMid; ctx.stroke();
-        ctx.lineWidth = wBase * 0.26; ctx.strokeStyle = `rgba(255, 252, 255, ${(0.96 * power).toFixed(3)})`; ctx.stroke();
+        const wBase = sw.halfWidth * 0.55 * frame.zoom * (0.35 + 0.65 * power);
+        if (bCol === 'seed') drawSeedRedWhiteCannonBeam(ctx, a, b, wBase, state.time * 2.4, power);
+        else if (bCol === 'yellow') drawYellowRailgunBeam(ctx, a, b, wBase, power);
+        else drawGreenCannonBeam(ctx, a, b, wBase, power);
       }
       ctx.restore();
     }
@@ -11368,11 +11521,10 @@ function drawHud(frame) {
   } else if (!state.hudBoss || state.hudBoss.hp <= 0) {
     state.hudBoss = state.activeBosses[0] || null;
   }
-  const space = isSpaceMap();
-  const ship = space && whiteBaseEvent?.hp > 0 && !whiteBaseEvent.retreating ? whiteBaseEvent : null;
-  const warning = space && spaceBeamSweeps.some((sw) => sw.age < sw.warnDur);
+  const activeShips = bossShipEvents.filter((s) => s.hp > 0 && !s.retreating);
+  const warning = spaceBeamSweeps.some((sw) => sw.age < sw.warnDur);
   const banner = state.waveBannerTimer > 0 && state.countdownTimer <= 0;
-  if (state.hudBoss || ship || warning || banner) {
+  if (state.hudBoss || activeShips.length || warning || banner) {
     // Keep text legible on short screens even when the cockpit is scaled down.
     const compact = touchHudMode || viewCssW <= 920 || viewCssH <= 540;
     const scale = compact ? clamp(cockpitScale, 0.9, 1.1) : Math.max(1, cockpitScale);
@@ -11383,7 +11535,7 @@ function drawHud(frame) {
     ctx.scale(scale / cockpitScale, scale / cockpitScale);
     ctx.translate((viewCssW / scale - width) / 2, 0);
     drawBossHud(ctx, {
-      bosses: state.activeBosses, primary: state.hudBoss, ship, compact, width, top,
+      bosses: state.activeBosses, primary: state.hudBoss, ships: activeShips, compact, width, top,
       aimOffsetX: (aimX - viewCssW / 2) / scale, aimY: aimY / scale,
       banner: banner ? state.waveBannerText : '',
       warning: warning ? `${t('space.beam_warn')}  ·  ${t('space.ambac')}` : '',

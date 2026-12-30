@@ -1,7 +1,7 @@
 // Retro Pixel-Art Portrait & 3D Bust-Up Snapshot Loader
 // - Loads real 3D head+shoulders snapshot PNGs for all 62 SD SEED units (with procedural fallback)
 // - Loads Bayer-dithered warship portraits and procedural 3-faction emblems
-import { PLAYABLE_UNITS, SD_UNIT_LIST } from './data/config.js?v=2.2';
+import { PLAYABLE_UNITS, SD_UNIT_LIST } from './data/config.js?v=2.5';
 
 const BAYER4 = [
    0,  8,  2, 10,
@@ -11,11 +11,11 @@ const BAYER4 = [
 ];
 
 export const PORTRAIT_SPECS = {
-  whitebase: { src: './assets/portraits/whitebase.webp', crop: [0.02, 0.02, 0.96, 0.96], bgTop: '#1a2740', bgBot: '#0a101d', accent: '#ffd56b' },
-  salamis:   { src: './assets/portraits/salamis.webp',   crop: [0.02, 0.02, 0.96, 0.96], bgTop: '#1e223b', bgBot: '#0c0e1c', accent: '#8fa4e8' },
-  magellan:  { src: './assets/portraits/magellan.webp',  crop: [0.02, 0.02, 0.96, 0.96], bgTop: '#172038', bgBot: '#0a0e1a', accent: '#7c9ce0' },
-  musai:     { src: './assets/portraits/musai.webp',     crop: [0.02, 0.02, 0.96, 0.96], bgTop: '#16291a', bgBot: '#09120b', accent: '#7cd878' },
-  chibe:     { src: './assets/portraits/chibe.webp',     crop: [0.02, 0.02, 0.96, 0.96], bgTop: '#361418', bgBot: '#16080b', accent: '#f06464' },
+  archangel: { src: './assets/portraits/archangel.png?v=3', crop: [0.16, 0.18, 0.68, 0.64], bgTop: '#1a2740', bgBot: '#0a101d', accent: '#ffd56b' },
+  eternal:   { src: './assets/portraits/eternal.png?v=3',   crop: [0.16, 0.18, 0.68, 0.64], bgTop: '#3a182c', bgBot: '#160912', accent: '#ff82b2' },
+  nazca:     { src: './assets/portraits/nazca.png?v=3',     crop: [0.16, 0.18, 0.68, 0.64], bgTop: '#142c24', bgBot: '#081410', accent: '#56d496' },
+  agamemnon: { src: './assets/portraits/agamemnon.png?v=3', crop: [0.16, 0.18, 0.68, 0.64], bgTop: '#172038', bgBot: '#0a0e1a', accent: '#7c9ce0' },
+  nelson:    { src: './assets/portraits/nelson.png?v=3',    crop: [0.16, 0.18, 0.68, 0.64], bgTop: '#1e242c', bgBot: '#0c0f14', accent: '#98a8c0' },
 };
 
 const FACTION_EMBLEM_URLS = {

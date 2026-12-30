@@ -1,5 +1,5 @@
-import { t } from './i18n.js?v=2.4';
-import { getPixelPortrait } from './portraits.js?v=2.0';
+import { t } from './i18n.js?v=2.5';
+import { getPixelPortrait } from './portraits.js?v=2.5';
 import { drawArmorPlate, drawHudSegBar } from './hud_helpers.js';
 
 const FONT = 'Consolas, "Microsoft JhengHei", monospace';
@@ -76,10 +76,11 @@ function drawOthers(ctx, bosses, primary, compact, space) {
 }
 
 export function drawBossHud(ctx, {
-  bosses, primary, ship, compact, width, top, aimOffsetX, aimY, banner, warning, opacity,
+  bosses, primary, ship, ships, compact, width, top, aimOffsetX, aimY, banner, warning, opacity,
 }) {
+  const shipList = Array.isArray(ships) && ships.length ? ships : (ship ? [ship] : []);
   const others = primary && bosses.length > 1;
-  if (!primary && !ship && !banner && !warning) return;
+  if (!primary && !shipList.length && !banner && !warning) return;
   const w = Math.min(compact ? 334 : 430, width);
   const h = compact ? 33 : 38;
   const row = compact ? 21 : 30;
@@ -111,18 +112,30 @@ export function drawBossHud(ctx, {
     ctx.textAlign = 'center';
     ctx.fillStyle = warning ? '#ffe2e8' : '#ffe49e';
     ctx.fillText(warning || banner, w / 2, Math.round(row / 2) + 4, w - 14);
-  } else if (others || ship) {
+  } else if (others || shipList.length) {
     ctx.fillStyle = 'rgba(12, 17, 27, 0.84)';
     ctx.fillRect(0, 0, w, row);
-    if (others) drawOthers(ctx, bosses, primary, compact, ship ? w - (compact ? 108 : 228) : w);
-    if (ship) {
+    const reserve = shipList.length === 0 ? 0 : (shipList.length === 1 ? (compact ? 108 : 210) : (compact ? 176 : 268));
+    if (others) drawOthers(ctx, bosses, primary, compact, w - reserve);
+    if (shipList.length) {
       const icon = row - 4;
-      const label = (compact ? t('hud.flagship') : ship.label) + '  ' + percent(ship);
-      const labelWidth = Math.min(ctx.measureText(label).width, others ? (compact ? 72 : 184) : w - icon - 26);
-      const x = others ? w - labelWidth - icon - 14 : 8;
-      drawPortrait(ctx, ship, x, 2, icon);
-      ctx.fillStyle = '#ffcd93';
-      ctx.fillText(label, x + icon + 6, compact ? 15 : 19, labelWidth);
+      const shownShips = shipList.slice(0, 2);
+      const slotW = shownShips.length === 1
+        ? (others ? reserve - 10 : w - 16)
+        : Math.floor((others ? reserve - 14 : w - 24) / shownShips.length);
+      let cursorX = others ? (w - reserve + 6) : 8;
+      for (let si = 0; si < shownShips.length; si++) {
+        const sObj = shownShips[si];
+        const shortName = compact
+          ? (sObj.shipId === 'ship_archangel' ? '大天使' : (sObj.shipId === 'ship_eternal' ? '永恆' : t('hud.flagship')))
+          : (shownShips.length > 1 ? sObj.label.replace(/^LCAM-01XA |^FFMH-Y101 /, '') : sObj.label);
+        const label = shortName + ' ' + percent(sObj);
+        const maxLw = Math.max(36, slotW - icon - 8);
+        drawPortrait(ctx, sObj, cursorX, 2, icon);
+        ctx.fillStyle = sObj.shipId === 'ship_eternal' ? '#ff9ec2' : '#ffcd93';
+        ctx.fillText(label, cursorX + icon + 5, compact ? 15 : 19, maxLw);
+        cursorX += slotW + 6;
+      }
     }
   }
   ctx.restore();
