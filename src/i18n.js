@@ -258,7 +258,7 @@ const DICT = {
     'upg.chain_detonate.name': '反應堆連鎖爆轟',
     'upg.chain_detonate.desc': '擊破敵機時引發電漿連鎖爆炸（傷害隨層數與副重武裝強化提升）。',
     'upg.evade_salvo.name': '迴避反擊齊射',
-    'upg.evade_salvo.desc': '推進閃避時自動朝最近敵軍發射 2 枚追蹤飛彈（每層 +1 枚，CD 2.0s）。',
+    'upg.evade_salvo.desc': '推進閃避時自動以武裝 1 朝最近敵軍反擊 2 發（不耗彈藥，每層 +1 發，CD 2.0s）。',
 
     'hud.armor_break': '破防 +30%',
     'hud.ranged_def': '遠防 -{pct}%',
@@ -654,7 +654,7 @@ const DICT = {
     'upg.chain_detonate.name': 'リアクター連鎖爆轟',
     'upg.chain_detonate.desc': '敵撃破時にプラズマ連鎖爆発を発生させ周囲を吹き飛ばす（重複で威力・範囲UP）。',
     'upg.evade_salvo.name': '回避カウンター斉射',
-    'upg.evade_salvo.desc': 'ブースト回避時に最寄りの敵へ誘導ミサイル 2発を自動発射（重複 +1発、CD 2.0s）。',
+    'upg.evade_salvo.desc': 'ブースト回避時に武装1で最寄りの敵へ自動反撃 2発（弾薬消費なし、重複 +1発、CD 2.0s）。',
 
     'hud.armor_break': '装甲破壊 +30%',
     'hud.ranged_def': '射撃軽減 -{pct}%',
@@ -1046,7 +1046,7 @@ const DICT = {
     'upg.chain_detonate.name': 'Reactor Chain Blast',
     'upg.chain_detonate.desc': 'Enemy kills trigger a plasma blast knocking back & damaging nearby foes.',
     'upg.evade_salvo.name': 'Counter-Salvo Evade',
-    'upg.evade_salvo.desc': 'Quick Boost auto-fires 2 homing missiles at nearby foes (+1/stack, 2.0s CD).',
+    'upg.evade_salvo.desc': 'Quick Boost auto-fires 2 free Weapon 1 counter shots at nearby foes (+1/stack, 2.0s CD).',
 
     'hud.armor_break': 'BREAK +30%',
     'hud.ranged_def': 'R-DEF -{pct}%',

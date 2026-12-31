@@ -1322,40 +1322,63 @@ function showFactionSelect() {
 function renderUnitSelectGrid(factionId, tierFilter = state.unitTierFilter || 'ALL') {
   if (!unitGridDynamic) return;
   state.unitTierFilter = tierFilter;
+  const allFactionUnits = Object.values(PLAYABLE_UNITS).filter((u) => u.faction === factionId);
+  const tierCounts = { ALL: allFactionUnits.length, S: 0, A: 0, B: 0, C: 0 };
+  for (const u of allFactionUnits) {
+    if (tierCounts[u.tier] !== undefined) tierCounts[u.tier] += 1;
+  }
   if (unitTierFilterEl) {
     unitTierFilterEl.querySelectorAll('[data-tier]').forEach((b) => {
-      b.classList.toggle('active', b.getAttribute('data-tier') === tierFilter);
+      const tk = b.getAttribute('data-tier');
+      b.classList.toggle('active', tk === tierFilter);
+      let cntEl = b.querySelector('.tier-cnt');
+      if (!cntEl) {
+        cntEl = document.createElement('span');
+        cntEl.className = 'tier-cnt';
+        b.appendChild(cntEl);
+      }
+      cntEl.textContent = String(tierCounts[tk] ?? 0);
     });
   }
   const tierOrd = { S: 0, A: 1, B: 2, C: 3 };
-  const units = Object.values(PLAYABLE_UNITS)
-    .filter((u) => u.faction === factionId && (tierFilter === 'ALL' || u.tier === tierFilter))
+  const units = allFactionUnits
+    .filter((u) => tierFilter === 'ALL' || u.tier === tierFilter)
     .sort((a, b) => (tierOrd[a.tier] ?? 9) - (tierOrd[b.tier] ?? 9));
   unitGridDynamic.innerHTML = '';
-  const tierColors = { S: '#fbbf24', A: '#60a5fa', B: '#4ade80', C: '#cbd5e1' };
-  for (const u of units) {
+  units.forEach((u, idx) => {
     const card = document.createElement('div');
     card.className = 'faction-card unit-select-card';
+    card.dataset.tier = u.tier;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.style.setProperty('--stagger', String(Math.min(idx, 15)));
     const imgUrl = getPortraitDataUrl(u.portraitKey || u.id);
     const w3Name = u.builtin3?.short || '—';
-    const w4Line = u.builtin4 ? `<div class="faction-desc unit-select-wep" title="[4] ${u.builtin4.short}">[4] ${u.builtin4.short}</div>` : '';
+    const w4Line = u.builtin4 ? `<div class="faction-desc unit-select-wep" title="[4] ${u.builtin4.short}"><span class="wep-slot">[4]</span>${u.builtin4.short}</div>` : '';
     card.innerHTML = `
       <img class="faction-portrait unit-select-portrait" src="${imgUrl}" alt="${u.nameZh}" />
       <div class="unit-select-info">
-        <div class="faction-badge unit-select-badge" style="color:${tierColors[u.tier] || '#fff'};">${u.tier} 級 · ${u.id}${u.isNonHumanoid ? ' · 特殊' : ''}</div>
+        <div class="faction-badge unit-select-badge"><span class="unit-tier-pill">${u.tier}</span><span class="unit-id-code">${u.id}${u.isNonHumanoid ? ' · 特殊' : ''}</span></div>
         <div class="faction-name unit-select-name">${u.nameZh}</div>
-        <div class="faction-desc unit-select-wep" title="[1] ${u.rifleLabel}">[1] ${u.rifleLabel}</div>
-        <div class="faction-desc unit-select-wep" title="[2] ${u.meleeLabel}">[2] ${u.meleeLabel}</div>
-        <div class="faction-desc unit-select-wep" title="[3] ${w3Name}">[3] ${w3Name}</div>
+        <div class="faction-desc unit-select-wep" title="[1] ${u.rifleLabel}"><span class="wep-slot">[1]</span>${u.rifleLabel}</div>
+        <div class="faction-desc unit-select-wep" title="[2] ${u.meleeLabel}"><span class="wep-slot">[2]</span>${u.meleeLabel}</div>
+        <div class="faction-desc unit-select-wep" title="[3] ${w3Name}"><span class="wep-slot">[3]</span>${w3Name}</div>
         ${w4Line}
       </div>
     `;
-    card.addEventListener('click', () => {
+    const launchUnit = () => {
       sfx.unlock();
       startGameWithFaction(u.faction, u.id);
+    };
+    card.addEventListener('click', launchUnit);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        launchUnit();
+      }
     });
     unitGridDynamic.appendChild(card);
-  }
+  });
 }
 
 function showUnitSelect(factionId) {
@@ -2130,13 +2153,16 @@ function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, 
   const encBoost = Math.pow(1.09, Math.max(0, bossEncTotal - 1));
   const escortMult = isEscort ? 0.55 : 1.0;
   const baseHp = isMegaBoss
-    ? (3150 + Math.max(0, wave - 2) * 340) * tierScale * encBoost * squadHpScale
-    : (2000 + Math.max(0, wave - 2) * 240) * tierScale * encBoost * (meta.hpMult || 1.0) * squadHpScale * escortMult;
+    ? (4200 + Math.max(0, wave - 2) * 460) * tierScale * encBoost * squadHpScale
+    : (2650 + Math.max(0, wave - 2) * 320) * tierScale * encBoost * (meta.hpMult || 1.0) * squadHpScale * escortMult;
   const hp = Math.round(baseHp);
-  // Progressive Ranged Armor vs Weapon 1 starting Boss #3 (bypassed 100% by Melee & Weapon 3!)
-  const rangedArmorPct = bossEncTotal >= 9
+  // Progressive Ranged Armor vs Weapon 1 (bypassed 100% by Melee & Weapon 3/4 or Armor Break!)
+  const baseArmor = bossEncTotal >= 9
     ? Math.min(0.45, 0.35 + Math.floor((bossEncTotal - 6) / 3) * 0.05)
     : (bossEncTotal >= 6 ? 0.32 : (bossEncTotal >= 4 ? 0.24 : (bossEncTotal >= 3 ? 0.16 : 0)));
+  const rangedArmorPct = opts.isIntruder
+    ? Math.min(0.48, Math.max(baseArmor, 0.28))
+    : (isMegaBoss ? Math.min(0.45, Math.max(baseArmor, 0.18)) : baseArmor);
   const a = Math.atan2(mech.y - sy, mech.x - sx);
 
   return {
@@ -2146,7 +2172,7 @@ function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, 
     label: uMeta?.nameZh || meta.nameZh || (meta.labelKey ? t(meta.labelKey) : unitCode),
     portraitKey: uMeta?.portraitKey || meta.portraitKey || unitCode,
     hoverGlide: !!meta.hoverGlide,
-    bossSpd: meta.spd || 90,
+    bossSpd: (meta.spd || 92) * (opts.isIntruder ? 1.28 : (isMegaBoss ? 1.16 : 1.06)),
     isEnemy: true,
     isBoss: true,
     isMegaBoss,
@@ -2165,15 +2191,16 @@ function createBossUnit(bossType, wave, sx, sy, squadHpScale, encounterNum = 0, 
     legYaw: a, aimYaw: a,
     stride: 0,
     footImpact: 0, lastStepIndex: 0,
-    strafeDir: Math.random() < 0.5 ? 1 : -1, strafeTimer: 1.1,
-    fireCd: 1.1 + Math.random() * 0.5, burstLeft: 0, burstCd: 0,
-    heavyCd: isMegaBoss ? 2.6 : (3.0 + Math.random() * 1.1),
-    whipCd: 4.5, whipTime: 0,
+    strafeDir: Math.random() < 0.5 ? 1 : -1, strafeTimer: opts.isIntruder ? 0.8 : 1.05,
+    fireCd: opts.isIntruder ? 0.7 : (0.95 + Math.random() * 0.4), burstLeft: 0, burstCd: 0,
+    heavyCd: opts.isIntruder ? 1.6 : (isMegaBoss ? 2.1 : (2.6 + Math.random() * 0.9)),
+    whipCd: 4.0, whipTime: 0,
     slashTime: 0, slashDur: 0.56, slashHitDone: false,
     gatlingRecoil: 0, cannonTime: 0,
     muzzlePos: { x: sx, y: sy, z: 22 },
-    evadeCd: isMegaBoss ? 1.25 : 1.75,
+    evadeCd: opts.isIntruder ? 0.75 : (isMegaBoss ? 0.95 : 1.35),
     evadeTimer: 0,
+    stealthTimer: 0, stealthCd: 0,
     smokeCd: 0, hitFlash: 0,
     hitstunTimer: 0, paralysisTimer: 0,
     meleeHitChain: 0, meleeChainWindow: 0, stunImmuneTimer: 0, statusVfxTimer: 0,
@@ -2352,7 +2379,7 @@ function spawnFactionBoss(wave) {
       const lx = clamp(baseLand.x + offX, pb.minX + 60, pb.maxX - 60);
       const ly = clamp(baseLand.y + offY, pb.minY + 60, pb.maxY - 60);
       const lz = isSpaceMap() ? 12 : sampleStageTerrainZ(lx, ly);
-      const fBoss = createBossUnit(`boss_${intruderId}`, wave, lx, ly, useMeteor ? 0.92 : 0.80, state.megaBossEncounters, enc, {
+      const fBoss = createBossUnit(`boss_${intruderId}`, wave, lx, ly, useMeteor ? 1.55 : 1.35, state.megaBossEncounters, enc, {
         enemyFaction: 'orb',
         isMegaBoss: true,
         isIntruder: true,
@@ -3435,6 +3462,15 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
   if (t.hp <= 0) return;
   let finalDmg = dmg;
   let deflected = false;
+  // Intruder Crossfire Armor: prevent enemy mooks/bosses from melting Freedom/Justice in 3-way battles!
+  if (isRivalAttack && t.isIntruder) {
+    finalDmg = Math.max(1, Math.round(finalDmg * 0.40));
+  }
+  // Boss Active Boost-Evade Graze: dodging mitigates incoming ranged fire!
+  if (t.isBoss && (t.evadeTimer || 0) > 0.15 && dmgKind !== 'melee') {
+    finalDmg = Math.max(1, Math.round(finalDmg * 0.55));
+    deflected = true;
+  }
   // Progressive Boss Ranged Armor reduces Weapon 1 shots unless Armor-Broken by Melee! Melee & Weapon 3 bypass 100%.
   if (t.isBoss && dmgKind === 'primary' && (t.rangedArmorPct || 0) > 0 && (t.armorBreakTimer || 0) <= 0) {
     finalDmg = Math.max(1, Math.round(finalDmg * (1 - t.rangedArmorPct)));
@@ -3443,8 +3479,11 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
   if ((t.armorBreakTimer || 0) > 0) {
     finalDmg = Math.round(finalDmg * 1.30);
   }
-  // Mirage Colloid stealth buff: +30% outgoing player damage while cloaked!
+  // Mirage Colloid stealth buff: +30% outgoing player damage while cloaked, +30% vulnerability on cloaked enemies!
   if (!isRivalAttack && t.isEnemy && (mech.stealthTimer || 0) > 0) {
+    finalDmg = Math.round(finalDmg * 1.30);
+  }
+  if (t.isEnemy && (t.stealthTimer || 0) > 0) {
     finalDmg = Math.round(finalDmg * 1.30);
   }
   t.hp -= finalDmg;
@@ -3646,8 +3685,9 @@ function applyMeleeHitstun(ent, isPlayer) {
   ent.meleeHitChain = (ent.meleeHitChain || 0) + 1;
   ent.meleeChainWindow = MELEE_CHAIN_WINDOW;
 
-  if (ent.meleeHitChain >= MELEE_PROTECT_HITS) {
-    // 2 full rounds (6 melee hits) -> trigger 1.5s White Stagger Protection!
+  const protectHits = (!isPlayer && (ent.isMegaBoss || ent.isIntruder)) ? 4 : MELEE_PROTECT_HITS;
+  if (ent.meleeHitChain >= protectHits) {
+    // Trigger 1.5s White Stagger Protection (4 hits for Mega-Boss/Intruder, 6 hits otherwise)
     ent.meleeHitChain = 0;
     ent.meleeChainWindow = 0;
     ent.hitstunTimer = 0;
@@ -3659,8 +3699,9 @@ function applyMeleeHitstun(ent, isPlayer) {
     return;
   }
 
-  // Apply 0.5s Melee Hitstun (cannot move, dodge, shoot, or counterattack)
-  ent.hitstunTimer = Math.max(ent.hitstunTimer || 0, MELEE_HITSTUN_DUR);
+  // Apply Melee Hitstun (35% shorter for Mega-Bosses & Intruders so they can't be trivially stunlocked)
+  const stunDur = (!isPlayer && (ent.isMegaBoss || ent.isIntruder)) ? MELEE_HITSTUN_DUR * 0.65 : MELEE_HITSTUN_DUR;
+  ent.hitstunTimer = Math.max(ent.hitstunTimer || 0, stunDur);
   if (isPlayer) {
     ent.axeSwingTime = 0;
     ent.meleeDashTimer = 0;
@@ -4717,23 +4758,30 @@ function triggerQuickBoost() {
     addFlashLight(mech.x, mech.y, mech.z + 22, 1.0, 0.85, 0.28, 110, 3.0, 0.25);
   }
   if (mech.synEvadeSalvo > 0 && mech.evadeSalvoIcd <= 0) {
-    const livingEnemies = destructibles.filter((e) => e.isEnemy && e.hp > 0 && Math.hypot(e.x - mech.x, e.y - mech.y) <= 520);
+    const livingEnemies = destructibles.filter((e) => e.isEnemy && e.hp > 0 && Math.hypot(e.x - mech.x, e.y - mech.y) <= 560);
     if (livingEnemies.length > 0) {
       livingEnemies.sort((a, b) => Math.hypot(a.x - mech.x, a.y - mech.y) - Math.hypot(b.x - mech.x, b.y - mech.y));
       mech.evadeSalvoIcd = 2.0;
       const salvoCount = 2 + (mech.synEvadeSalvo - 1);
-      for (let sm = 0; sm < salvoCount; sm++) {
-        const tgt = livingEnemies[sm % livingEnemies.length];
-        const sAng = mech.aimYaw + (sm - (salvoCount - 1) * 0.5) * 0.7;
-        projectiles.push({
-          type: 'missile', friendly: true, dmgKind: 'sub',
-          x: mech.x, y: mech.y, z: mech.z + 24,
-          vx: Math.cos(sAng) * 145, vy: Math.sin(sAng) * 145, vz: 65 + Math.random() * 25,
-          tx: tgt.x, ty: tgt.y, tz: tgt.z + tgt.height * 0.45, targetRef: tgt,
-          damage: Math.round(78 * mech.specialDmgMult), age: 0, life: 2.3, smokeTimer: 0,
+      firePrimary({ counter: true, target: livingEnemies[0] });
+      for (let sm = 1; sm < salvoCount; sm++) {
+        const plannedTgt = livingEnemies[sm % livingEnemies.length];
+        delayedBlasts.push({
+          delay: sm * 0.09,
+          fn: () => {
+            if (state.gameOver || state.mode !== 'playing') return;
+            let chosen = plannedTgt && plannedTgt.hp > 0 ? plannedTgt : null;
+            if (!chosen) {
+              const fallback = destructibles
+                .filter((e) => e.isEnemy && e.hp > 0 && Math.hypot(e.x - mech.x, e.y - mech.y) <= 560)
+                .sort((a, b) => Math.hypot(a.x - mech.x, a.y - mech.y) - Math.hypot(b.x - mech.x, b.y - mech.y));
+              chosen = fallback[0] || null;
+            }
+            if (chosen) firePrimary({ counter: true, target: chosen });
+          },
         });
       }
-      addFloatingText(mech.x, mech.y, mech.z + 48, 'COUNTER SALVO!', '#6ce2ff', 1.0, 0.72);
+      addFloatingText(mech.x, mech.y, mech.z + 48, 'COUNTER FIRE!', '#6ce2ff', 1.0, 0.72);
     }
   }
   sfx.playQuickBoost();
@@ -4852,18 +4900,19 @@ function spawnHomingBoomerangs({ origins, count = 2, aim, speed = 460, damage = 
   }
 }
 
-function firePrimary() {
-  if (mech.reloadTimer > 0) return;
+function firePrimary(opts = null) {
+  const isCounter = Boolean(opts?.counter);
+  if (!isCounter && mech.reloadTimer > 0) return;
   const isOverdrive = mech.qbOverdriveTimer > 0 && mech.synQbOverdrive > 0;
   const critMult = isOverdrive ? (1.45 + (mech.synQbOverdrive - 1) * 0.20) : 1.0;
-  if (!isOverdrive) {
+  if (!isCounter && !isOverdrive) {
     if (mech.ammo <= 0) { startReload(); return; }
     mech.ammo--;
     if (mech.ammo === 0) startReload();
   }
 
   const unit = getActiveUnit();
-  mech.fireCooldown = unit.baseFireCd / mech.mgRateMult;
+  if (!isCounter) mech.fireCooldown = unit.baseFireCd / mech.mgRateMult;
   mech.recoilR = 1.0;
   mech.shoot1AnimTimer = (unit.beam?.greenCannon || unit.beam?.seedCannon)
     ? Math.max(0.55, Math.min(0.95, (unit.baseFireCd || 0.9) * 0.85))
@@ -4879,19 +4928,20 @@ function firePrimary() {
     sfx.playAutocannon(false);
   }
 
-  let tx = state.lockedTarget ? state.lockedTarget.x : state.mouseGroundX;
-  let ty = state.lockedTarget ? state.lockedTarget.y : state.mouseGroundY;
-  const tz = state.lockedTarget ? (state.lockedTarget.z + state.lockedTarget.height * 0.5) : (state.mouseGroundZ + 4);
+  const effectiveTarget = isCounter ? (opts.target || state.lockedTarget) : state.lockedTarget;
+  let tx = effectiveTarget ? effectiveTarget.x : state.mouseGroundX;
+  let ty = effectiveTarget ? effectiveTarget.y : state.mouseGroundY;
+  const tz = effectiveTarget ? (effectiveTarget.z + effectiveTarget.height * 0.5) : (state.mouseGroundZ + 4);
   mech.aimYaw = Math.atan2(ty - mech.y, tx - mech.x);
   const muzzles = currentMuzzles();
   const [mx, my, mz] = muzzles[mech.muzzleAlt % muzzles.length];
   // Moderate velocity lead prediction (65%) on locked moving enemies so MG / Bazooka / Shotgun don't whiff fast bosses
   const leadSpeed = unit.explosivePrimary ? 540 : unit.shotgunPellets ? 540 : (unit.beam?.speed ?? 580);
-  if (state.lockedTarget && state.lockedTarget.isEnemy && state.lockedTarget.hp > 0) {
+  if (effectiveTarget && effectiveTarget.isEnemy && effectiveTarget.hp > 0) {
     const rawDist = Math.hypot(tx - mx, ty - my);
     const leadT = clamp(rawDist / leadSpeed, 0, 0.40);
-    tx += (state.lockedTarget.vx || 0) * leadT * 0.65;
-    ty += (state.lockedTarget.vy || 0) * leadT * 0.65;
+    tx += (effectiveTarget.vx || 0) * leadT * 0.65;
+    ty += (effectiveTarget.vy || 0) * leadT * 0.65;
   }
   const exactAim = Math.atan2(ty - my, tx - mx) + (unit.beam?0:(Math.random() - 0.5) * 0.036);
   const distXY = Math.max(12, Math.hypot(tx - mx, ty - my));
@@ -4975,14 +5025,14 @@ function firePrimary() {
       slowPct: unit.boomerangSlowPct ?? 0.25,
       slowDur: unit.boomerangSlowDur ?? 3.0,
       dmgKind: 'primary',
-      target: state.lockedTarget,
+      target: effectiveTarget,
       isCrit: isOverdrive,
     });
     return;
   }
 
   if (unit.primaryBurst > 1 && !unit.beam) {
-    const burst = unit.primaryBurst;
+    const burst = isCounter ? 1 : unit.primaryBurst;
     const tickDt = unit.primaryBurstInterval || 0.08;
     const emitKineticTwinVolley = (bi) => {
       if (state.gameOver || state.mode !== 'playing') return;
@@ -5032,7 +5082,7 @@ function firePrimary() {
 
   if (unit.missilePrimary) {
     const cnt = unit.missilePrimaryCount || 1;
-    const target = state.lockedTarget;
+    const target = effectiveTarget;
     const sdMesh = unit.missilePrimaryMesh || '1312';
     const pm = pickSdProjectileMesh(unit.id, 'slot1', sdMesh);
     for (let k = 0; k < cnt; k++) {
@@ -6075,7 +6125,8 @@ function fireSpecialWeapon() {
   }
 
   if (mech.specialAmmo <= 0) {
-    mech.twinBazReloadTimer = Math.max(2.5, b3.cd * mech.missileCdMult);
+    const minCd = (b3.stealthDur || 0) > 0 ? (b3.stealthDur + 7.0) : 2.5;
+    mech.twinBazReloadTimer = Math.max(minCd, b3.cd * mech.missileCdMult);
     delayedBlasts.push({
       delay: 0.25,
       fn: () => {
@@ -7322,6 +7373,7 @@ function update(dt) {
     for (const t of destructibles) {
       const isHostileShip = t.isWarship && !t.isFriendly;
       if ((!t.isEnemy && !isHostileShip) || t.hp <= 0) continue;
+      if ((t.stealthTimer || 0) > 0) continue; // Cloaked Blitz breaks auto-lock!
       const dx = t.x - mech.x, dy = t.y - mech.y;
       const distanceSq = dx * dx + dy * dy;
       if (distanceSq > 540 * 540) continue;
@@ -7373,7 +7425,7 @@ function update(dt) {
     let bestEnemy = null, bestEnemyDistSq = lockRadius ** 2;
     let bestProp = null, bestPropDistSq = (lockRadius * 0.58) ** 2;
     for (const t of destructibles) {
-      if (t.hp <= 0) continue;
+      if (t.hp <= 0 || (t.stealthTimer || 0) > 0) continue; // Cloaked Blitz breaks soft-lock!
       const sp = worldToScreen(t.x, t.y, t.z + t.height * 0.5, state.camX, state.camY, state.zoom);
       const dx = sp.x - state.mouseScreenX, dy = sp.y - state.mouseScreenY;
       const distSq = dx * dx + dy * dy;
@@ -8526,34 +8578,92 @@ function update(dt) {
     const angToPlayer = Math.atan2(dyP, dxP);
 
     if (t.isMs) {
-      const leadT = clamp(distP / 280, 0, 0.55);
-      const aimX = tgtX + tgtVx * leadT * 0.65;
-      const aimY = tgtY + tgtVy * leadT * 0.65;
-      t.aimYaw = lerpAngle(t.aimYaw, Math.atan2(aimY - t.y, aimX - t.x), Math.min(1, dt * (t.isBoss ? 8.5 : 6.5)));
+      const eUnitCode = t.type?.replace(/^boss_/, '');
+      const eMeta = PLAYABLE_UNITS[eUnitCode];
+      const isRangedSpec = !!eMeta?.builtin2;
+      const isMeleeSpec = !isRangedSpec && (
+        (eMeta?.meleeMult || 1) >= 1.40 ||
+        eMeta?.builtin3?.weapon === 'whip' ||
+        eMeta?.builtin3?.weapon === 'rush' ||
+        (eMeta?.builtin3?.stealthDur || 0) > 0 ||
+        eMeta?.builtin4?.weapon === 'fatum'
+      );
+      const isAceMelee = t.isIntruder || isMeleeSpec;
+      const leadT = clamp(distP / 280, 0, 0.58);
+      const aimX = tgtX + tgtVx * leadT * 0.72;
+      const aimY = tgtY + tgtVy * leadT * 0.72;
+      const aimRate = t.isIntruder ? 11.0 : (t.isMegaBoss ? 9.5 : (t.isBoss ? 8.5 : 6.5));
+      t.aimYaw = lerpAngle(t.aimYaw, Math.atan2(aimY - t.y, aimX - t.x), Math.min(1, dt * aimRate));
       t.evadeCd = Math.max(0, t.evadeCd - dt);
       t.evadeTimer = Math.max(0, t.evadeTimer - dt);
+      t.stealthCd = Math.max(0, (t.stealthCd || 0) - dt);
+      if ((t.stealthTimer || 0) > 0) {
+        t.stealthTimer = Math.max(0, t.stealthTimer - dt);
+        if (Math.random() < 0.24) {
+          addParticle({
+            x: t.x + (Math.random() - 0.5) * 18,
+            y: t.y + (Math.random() - 0.5) * 18,
+            z: t.z + 6 + Math.random() * 24,
+            vx: (Math.random() - 0.5) * 14,
+            vy: (Math.random() - 0.5) * 14,
+            vz: 12 + Math.random() * 14,
+            size: 3.4, sprite: 20, age: 0, life: 0.24,
+            r: 0.55, g: 0.90, b: 1.0, alpha: 0.65, emissive: true,
+          });
+        }
+      }
 
       if (!t.perched) {
         if (t.evadeCd <= 0) {
+          const threatR = t.isIntruder ? 175 : (t.isMegaBoss ? 145 : (t.isBoss ? 120 : 88));
           let threat = null;
           for (const p of projectiles) {
-            if (p.friendly && !p.stopped && Math.hypot(p.x - t.x, p.y - t.y) < 88) { threat = p; break; }
+            if (!p.friendly || p.stopped) continue;
+            const pd = Math.hypot(p.x - t.x, p.y - t.y);
+            if (pd >= threatR) continue;
+            // Only evade shots actually heading toward this unit (dot product > 0)
+            if ((t.x - p.x) * (p.vx || 0) + (t.y - p.y) * (p.vy || 0) > 0) {
+              threat = p;
+              break;
+            }
           }
-          if (threat || (mech.axeSwingTime > 0 && distP < 95)) {
-            t.evadeCd = t.isMegaBoss ? (1.15 + Math.random() * 0.6) : (t.isBoss ? (1.7 + Math.random() * 0.9) : (2.6 + Math.random() * 1.4));
+          const meleeThreat = mech.axeSwingTime > 0 && distP < 110;
+          if (meleeThreat && t.isBoss && !isRangedSpec && !(t.slashTime > 0) && Math.random() < (t.isIntruder ? 0.52 : (t.isMegaBoss ? 0.42 : 0.28))) {
+            // Active Saber Counter-Clash against melee rush!
+            t.evadeCd = t.isIntruder ? 0.85 : 1.15;
+            t.evadeTimer = 0.24;
+            t.vx = Math.cos(angToPlayer) * 320;
+            t.vy = Math.sin(angToPlayer) * 320;
+            t.slashStep = 0;
+            t.slashDur = strikes[0].duration * 1.25;
+            t.slashTime = t.slashDur;
+            t.slashHitDone = false;
+            t.burstLeft = 0;
+            addWindShockwave(t.x, t.y, 84, 1.4, 240);
+            sfx.playQuickBoost();
+          } else if (threat || meleeThreat) {
+            t.evadeCd = t.isIntruder
+              ? (0.72 + Math.random() * 0.33)
+              : (t.isMegaBoss ? (0.90 + Math.random() * 0.40) : (t.isBoss ? (1.35 + Math.random() * 0.50) : (2.4 + Math.random() * 1.2)));
             t.evadeTimer = 0.28;
             const dodgeDir = Math.random() < 0.5 ? 1 : -1;
             const perpA = angToPlayer + Math.PI * 0.5 * dodgeDir;
-            const dSpd = t.type === 'boss_char' ? 325 : (t.isMegaBoss ? 295 : (t.isBoss ? 265 : 215));
-            t.vx = Math.cos(perpA) * dSpd - Math.cos(angToPlayer) * 40;
-            t.vy = Math.sin(perpA) * dSpd - Math.sin(angToPlayer) * 40;
+            const dSpd = t.isIntruder ? 365 : (t.isMegaBoss ? 330 : (t.isBoss ? 285 : 215));
+            const radialPush = isRangedSpec ? -135 : (isMeleeSpec ? (threat ? 65 : -25) : -30);
+            t.vx = Math.cos(perpA) * dSpd + Math.cos(angToPlayer) * radialPush;
+            t.vy = Math.sin(perpA) * dSpd + Math.sin(angToPlayer) * radialPush;
             t.legYaw = Math.atan2(t.vy, t.vx);
+            // Coordinator Reflex Counter: immediately shorten fire/heavy CD on boost dodge!
+            if (t.isBoss) {
+              t.fireCd = Math.min(t.fireCd, t.isIntruder ? 0.12 : 0.22);
+              t.heavyCd = Math.min(t.heavyCd, t.isIntruder ? 0.45 : 0.75);
+            }
             addParticle({
               x: t.x, y: t.y, z: t.z + 18, vx: -t.vx * 0.3, vy: -t.vy * 0.3, vz: 8,
               size: 11, growRate: 60, sprite: 20, age: 0, life: 0.18,
-              r: t.type === 'boss_char' ? 1.0 : (t.type === 'boss_gouf' ? 0.5 : 0.95),
-              g: t.type === 'boss_char' ? 0.45 : 0.92,
-              b: t.type === 'boss_char' ? 0.45 : 1.0,
+              r: t.isIntruder ? 0.55 : 0.95,
+              g: t.isIntruder ? 0.92 : 0.92,
+              b: 1.0,
               alpha: 0.9, emissive: true,
             });
             addWindShockwave(t.x, t.y, 72, 1.2, 230);
@@ -8564,17 +8674,19 @@ function update(dt) {
           t.vx *= Math.pow(0.25, dt); t.vy *= Math.pow(0.25, dt);
         } else {
           t.strafeTimer -= dt;
-          if (t.strafeTimer <= 0) { t.strafeTimer = 1.1 + Math.random() * 1.3; t.strafeDir = -t.strafeDir; }
-          const desiredDist = (t.type === 'boss_gouf' || t.type === 'boss_char' || t.type === 'boss_kampfer') ? 105 : (t.type === 'boss_guncannon' ? 185 : 140);
-          const radial = clamp((distP - desiredDist) / 65, -0.55, 1.0);
+          if (t.strafeTimer <= 0) {
+            t.strafeTimer = isMeleeSpec ? (0.55 + Math.random() * 0.40) : (isAceMelee ? (0.65 + Math.random() * 0.50) : (1.0 + Math.random() * 1.1));
+            t.strafeDir = -t.strafeDir;
+          }
+          const desiredDist = isRangedSpec ? 250 : (isMeleeSpec ? 92 : 165);
+          const radial = clamp((distP - desiredDist) / 65, isRangedSpec ? -1.0 : -0.55, isRangedSpec ? 0.85 : 1.0);
           const tangA = angToPlayer + Math.PI * 0.5 * t.strafeDir;
-          const spdCap = t.bossSpd || (t.type === 'boss_char' ? 118 : (t.type === 'boss_ref_rx78' ? 104 : (t.isBoss ? 86 : 62)));
-          t.vx = lerp(t.vx || 0, (Math.cos(angToPlayer) * radial + Math.cos(tangA) * 0.75) * spdCap, Math.min(1, dt * 6));
-          t.vy = lerp(t.vy || 0, (Math.sin(angToPlayer) * radial + Math.sin(tangA) * 0.75) * spdCap, Math.min(1, dt * 6));
+          const spdCap = t.bossSpd || (t.isBoss ? 92 : 62);
+          t.vx = lerp(t.vx || 0, (Math.cos(angToPlayer) * radial + Math.cos(tangA) * (isAceMelee ? 0.88 : 0.75)) * spdCap, Math.min(1, dt * (isAceMelee ? 7.5 : 6)));
+          t.vy = lerp(t.vy || 0, (Math.sin(angToPlayer) * radial + Math.sin(tangA) * (isAceMelee ? 0.88 : 0.75)) * spdCap, Math.min(1, dt * (isAceMelee ? 7.5 : 6)));
         }
 
         const slowMult = (t.slowTimer || 0) > 0 ? (1 - (t.slowPct || 0.25)) : 1.0;
-        const eUnitCode = t.type?.replace(/^boss_/, '');
         const eInWater = !isSpaceMap() && getActiveMap().hasWaterSlow && (t.z || 0) <= 2 && isInStageWater(t.x, t.y);
         const eWaterMult = (eInWater && eUnitCode !== 'O16021') ? 0.65 : 1.0;
         if (eInWater && Math.hypot(t.vx || 0, t.vy || 0) > 12 && Math.random() < 0.14) {
@@ -8630,10 +8742,11 @@ function update(dt) {
           addWindShockwave(fx, fy, 92, 1.5, 250);
           sfx.playPlasmaBlade();
           if (distP < 92) {
+            const cloakMult = (t.stealthTimer || 0) > 0 ? 1.20 : 1.0;
             if (t.currentTarget && t.currentTarget.hp > 0) {
-              damageTarget(t.currentTarget, [22, 26, 30][t.slashStep], t.currentTarget.x, t.currentTarget.y, (t.currentTarget.z || 0) + 18, 95, t.aimYaw, 'melee', false, true);
+              damageTarget(t.currentTarget, Math.round([22, 26, 30][t.slashStep] * cloakMult), t.currentTarget.x, t.currentTarget.y, (t.currentTarget.z || 0) + 18, 95, t.aimYaw, 'melee', false, true);
             } else {
-              damagePlayer([12,14,16][t.slashStep], mech.x, mech.y, mech.z + 18);
+              damagePlayer(Math.round([12,14,16][t.slashStep] * cloakMult), mech.x, mech.y, mech.z + 18);
               applyMeleeHitstun(mech, true);
             }
           }
@@ -8645,13 +8758,18 @@ function update(dt) {
         }
       }
 
-      const eMeta = PLAYABLE_UNITS[t.type?.replace(/^boss_/, '')];
       t.fireCd -= dt;
-      if (!blindToPlayer && t.fireCd <= 0 && distP < 420 && !(t.slashTime > 0)) {
+      if (!blindToPlayer && t.fireCd <= 0 && distP < 440 && !(t.slashTime > 0)) {
         const isRapidMg = !eMeta?.beam && !eMeta?.railgunPrimary && !eMeta?.boomerangPrimary && !eMeta?.missilePrimary && !eMeta?.shotgunPellets && !eMeta?.explosivePrimary;
-        t.fireCd = isRapidMg
-          ? (t.isMegaBoss ? 1.15 : (t.isBoss ? 1.45 : 1.85)) + Math.random() * 0.65
-          : (t.isMegaBoss ? 1.25 : (t.isBoss ? 1.50 : 1.95)) + Math.random() * 0.60;
+        if (t.isIntruder) {
+          t.fireCd = (isRapidMg ? 0.68 : 0.62) + Math.random() * 0.35;
+        } else if (t.isMegaBoss) {
+          t.fireCd = 0.82 + Math.random() * 0.42;
+        } else if (t.isBoss) {
+          t.fireCd = 1.05 + Math.random() * 0.50;
+        } else {
+          t.fireCd = (isRapidMg ? 1.85 : 1.95) + Math.random() * 0.60;
+        }
         t.burstLeft = isRapidMg ? (t.isBoss ? 5 : 4) : 1;
         t.burstCd = 0;
       }
@@ -8667,14 +8785,15 @@ function update(dt) {
           const fy = useMuz ? t.muzzlePos.y : (t.y + Math.sin(a) * 16);
           const fz = useMuz ? t.muzzlePos.z : (t.z + 21);
           const sTag = { shooterFaction: t.enemyFaction, shooterId: t.id };
+          const cloakMult = (t.stealthTimer || 0) > 0 ? 1.20 : 1.0;
           const dzCalc = (spd) => clamp(((t.targetZ ?? mech.z) + 18 - fz) / Math.max(0.08, distP / spd), -160, 160);
           if (eMeta?.boomerangPrimary) {
-            const bSpd = 320;
+            const bSpd = 295;
             projectiles.push({
-              ...sTag, type: 'boomerang', friendly: false, damage: t.isBoss ? 22 : 16,
+              ...sTag, type: 'boomerang', friendly: false, damage: Math.round((t.isBoss ? 22 : 16) * cloakMult),
               sdMesh: eMeta.boomerangMesh || '1313', sdScale: 2.0, spin: 0,
               x: fx, y: fy, z: fz, vx: Math.cos(a) * bSpd, vy: Math.sin(a) * bSpd, vz: dzCalc(bSpd),
-              age: 0, life: 1.45,
+              age: 0, life: 1.55,
             });
             sfx.playPlasmaBlade();
           } else if (eMeta?.missilePrimary) {
@@ -8682,22 +8801,22 @@ function update(dt) {
             for (let mi = 0; mi < mc; mi++) {
               const ma = a + (mi - (mc - 1) * 0.5) * 0.24;
               projectiles.push({
-                ...sTag, type: 'missile', friendly: false, damage: t.isBoss ? 18 : 13,
+                ...sTag, type: 'missile', friendly: false, damage: Math.round((t.isBoss ? 18 : 13) * cloakMult),
                 sdMesh: eMeta.missilePrimaryMesh || '1312', smokeTimer: 0,
-                x: fx, y: fy, z: fz + mi * 2, vx: Math.cos(ma) * 180, vy: Math.sin(ma) * 180, vz: 35,
-                tx: tgtX, ty: tgtY, tz: (t.targetZ ?? mech.z) + 18, age: 0, life: 2.1,
+                x: fx, y: fy, z: fz + mi * 2, vx: Math.cos(ma) * 165, vy: Math.sin(ma) * 165, vz: 35,
+                tx: tgtX, ty: tgtY, tz: (t.targetZ ?? mech.z) + 18, age: 0, life: 2.2,
               });
             }
             sfx.playMissileLaunch();
           } else if (eMeta?.railgunPrimary) {
-            const rSpd = 540;
+            const rSpd = 470;
             const perpX = -Math.sin(a), perpY = Math.cos(a);
             const sides = eMeta.twinPrimary ? [-1, 1] : [0];
             for (const s of sides) {
               projectiles.push({
-                ...sTag, type: 'asr_slug', friendly: false, damage: t.isBoss ? 24 : 15, trailTimer: 0,
+                ...sTag, type: 'asr_slug', friendly: false, damage: Math.round((t.isBoss ? 24 : 15) * cloakMult), trailTimer: 0,
                 x: fx + perpX * s * 6, y: fy + perpY * s * 6, z: fz,
-                vx: Math.cos(a) * rSpd, vy: Math.sin(a) * rSpd, vz: dzCalc(rSpd), age: 0, life: 1.25,
+                vx: Math.cos(a) * rSpd, vy: Math.sin(a) * rSpd, vz: dzCalc(rSpd), age: 0, life: 1.35,
               });
             }
             addFlashLight(fx, fy, fz, 1.0, 0.88, 0.42, 70, 1.8, 0.09);
@@ -8707,29 +8826,29 @@ function update(dt) {
             for (let k = 0; k < pc; k++) {
               const sa = a + (k - (pc - 1) * 0.5) * 0.085;
               projectiles.push({
-                ...sTag, type: 'enemy_bolt', friendly: false, damage: 10, lit: k % 2 === 0,
-                x: fx, y: fy, z: fz, vx: Math.cos(sa) * 340, vy: Math.sin(sa) * 340, vz: dzCalc(340), age: 0, life: 0.78,
+                ...sTag, type: 'enemy_bolt', friendly: false, damage: Math.round(10 * cloakMult), lit: k % 2 === 0,
+                x: fx, y: fy, z: fz, vx: Math.cos(sa) * 310, vy: Math.sin(sa) * 310, vz: dzCalc(310), age: 0, life: 0.85,
               });
             }
             sfx.playAutocannon();
           } else if (eMeta?.explosivePrimary) {
-            const rSpd = 310;
+            const rSpd = 285;
             projectiles.push({
-              ...sTag, type: 'bazooka_rocket', friendly: false, damage: 24, smokeTimer: 0,
-              x: fx, y: fy, z: fz, vx: Math.cos(a) * rSpd, vy: Math.sin(a) * rSpd, vz: dzCalc(rSpd), age: 0, life: 1.5,
+              ...sTag, type: 'bazooka_rocket', friendly: false, damage: Math.round(24 * cloakMult), smokeTimer: 0,
+              x: fx, y: fy, z: fz, vx: Math.cos(a) * rSpd, vy: Math.sin(a) * rSpd, vz: dzCalc(rSpd), age: 0, life: 1.6,
             });
             sfx.playMetalSlugExplosion(false);
           } else if (eMeta?.beam) {
             const bm = eMeta.beam;
             const isHeavyB = !!(bm.seedCannon || bm.greenCannon);
-            const bSpd = bm.spray ? 420 : (isHeavyB ? 620 : 560);
+            const bSpd = bm.spray ? 380 : (isHeavyB ? 530 : 470);
             const bc = bm.color || [1.0, 0.28, 0.58];
             const perpX = -Math.sin(a), perpY = Math.cos(a);
             const sides = eMeta.twinPrimary ? [-1, 1] : [0];
             for (const s of sides) {
               projectiles.push({
                 ...sTag, type: 'enemy_beam', friendly: false,
-                damage: isHeavyB ? (t.isBoss ? 28 : 20) : (bm.spray ? 15 : (t.isBoss ? 21 : 14)),
+                damage: Math.round((isHeavyB ? (t.isBoss ? 28 : 20) : (bm.spray ? 15 : (t.isBoss ? 21 : 14))) * cloakMult),
                 beam: {
                   length: bm.spray ? 28 : (isHeavyB ? 155 : 88),
                   range: bm.spray ? 340 : 560,
@@ -8741,17 +8860,17 @@ function update(dt) {
                 },
                 x: fx + perpX * s * 6, y: fy + perpY * s * 6, z: fz,
                 vx: Math.cos(a) * bSpd, vy: Math.sin(a) * bSpd, vz: dzCalc(bSpd),
-                age: 0, life: bm.spray ? 0.92 : 1.12,
+                age: 0, life: bm.spray ? 1.0 : 1.25,
               });
             }
             addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], isHeavyB ? 86 : 62, isHeavyB ? 2.2 : 1.6, 0.10);
             sfx.playBeam(isHeavyB);
           } else {
-            const spd = t.isBoss ? 340 : 280;
+            const spd = t.isBoss ? 310 : 265;
             projectiles.push({
-              ...sTag, type: 'enemy_bolt', friendly: false, damage: t.isBoss ? 14 : 11,
+              ...sTag, type: 'enemy_bolt', friendly: false, damage: Math.round((t.isBoss ? 14 : 11) * cloakMult),
               lit: (t.burstLeft % 2 === 0),
-              x: fx, y: fy, z: fz, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, vz: dzCalc(spd), age: 0, life: 1.35,
+              x: fx, y: fy, z: fz, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, vz: dzCalc(spd), age: 0, life: 1.45,
             });
             addParticle({
               x: fx, y: fy, z: fz, vx: 0, vy: 0, vz: 0, size: 12, sprite: Math.random() < 0.5 ? 16 : 17, rot: Math.random() * 6.28,
@@ -8761,211 +8880,329 @@ function update(dt) {
         }
       }
 
-      // Boss Special Heavy & Signature Weapons (100% Data-Driven from SD SEED unit configs!)
+      // Boss Full Player-Parity Multi-Slot Arsenal (Weighted Random across ALL owned W2/W3/W4 + Melee!)
       if (t.isBoss) {
         t.cannonTime = Math.max(0, (t.cannonTime || 0) - dt);
         t.heavyCd -= dt;
-        if (!blindToPlayer && t.heavyCd <= 0 && distP < 440) {
+        if (!blindToPlayer && t.heavyCd <= 0 && distP < 480) {
           const livingB = Math.max(1, state.activeBosses.length);
-          const bossTempo = clamp((1.0 - Math.max(0, (t.bossEncNum || 1) - 4) * 0.03) * (1 + (livingB - 1) * 0.28), 0.78, 1.9);
-          t.heavyCd = (t.isMegaBoss ? (2.8 + Math.random() * 1.0) : (3.4 + Math.random() * 1.2)) * bossTempo;
-          const b3 = eMeta?.builtin3;
+          const bossTempo = t.isIntruder
+            ? 1.0
+            : clamp((1.0 - Math.max(0, (t.bossEncNum || 1) - 4) * 0.03) * (1 + (livingB - 1) * 0.24), 0.76, 1.75);
+          t.heavyCd = t.isIntruder
+            ? (1.75 + Math.random() * 0.65)
+            : (t.isMegaBoss ? (2.05 + Math.random() * 0.75) : (2.55 + Math.random() * 0.90)) * bossTempo;
           const b2 = eMeta?.builtin2;
+          const b3 = eMeta?.builtin3;
           const b4 = eMeta?.builtin4;
           const fx = Number.isFinite(t.muzzlePos?.x) ? t.muzzlePos.x : (t.x + Math.cos(t.aimYaw) * 20);
           const fy = Number.isFinite(t.muzzlePos?.y) ? t.muzzlePos.y : (t.y + Math.sin(t.aimYaw) * 20);
           const fz = Number.isFinite(t.muzzlePos?.z) ? t.muzzlePos.z : (t.z + 22);
           const sTag = { shooterFaction: t.enemyFaction, shooterId: t.id };
+          const cloakMult = (t.stealthTimer || 0) > 0 ? 1.20 : 1.0;
           const dzHeavy = (spd) => clamp(((t.targetZ ?? mech.z) + 18 - fz) / Math.max(0.07, distP / spd), -130, 130);
+
           const launchEnemyMissiles = (count, dmg, zLaunch) => {
             for (let mi = 0; mi < count; mi++) {
-              const fan = (mi - (count - 1) * 0.5) * 0.36;
+              const fan = (mi - (count - 1) * 0.5) * 0.34;
               const initA = t.aimYaw + fan;
               projectiles.push({
-                ...sTag, type: 'missile', friendly: false, damage: dmg, sdMesh: '1312', smokeTimer: 0,
+                ...sTag, type: 'missile', friendly: false, damage: Math.round(dmg * cloakMult), sdMesh: '1312', smokeTimer: 0,
                 x: t.x + Math.cos(initA) * 12, y: t.y + Math.sin(initA) * 12, z: t.z + zLaunch + (mi % 2) * 3,
-                vx: Math.cos(initA) * 125, vy: Math.sin(initA) * 125, vz: 75 + (mi % 2) * 16,
-                tx: tgtX, ty: tgtY, tz: (t.targetZ ?? mech.z) + 18, age: 0, life: 2.3,
+                vx: Math.cos(initA) * 140, vy: Math.sin(initA) * 140, vz: 72 + (mi % 2) * 16,
+                tx: tgtX, ty: tgtY, tz: (t.targetZ ?? mech.z) + 18, age: 0, life: 2.35,
               });
             }
             sfx.playMissileLaunch();
           };
-
-          // Close-range melee dash ONLY for units that actually carry melee weapons (not ranged-only Buster/Calamity/Launcher/Verde Buster)
-          if (distP < 110 && !b2 && Math.random() < 0.42) {
-            t.vx = Math.cos(angToPlayer) * 310; t.vy = Math.sin(angToPlayer) * 310;
-            t.evadeTimer = 0.26; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.32;
-            t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
-            sfx.playQuickBoost();
-          } else if (b4?.seedCannon && Math.random() < 0.50) {
-            t.cannonTime = 0.78; t.gatlingRecoil = 1.5;
-            const bc = b4.beamColor || [1.0, 0.14, 0.22];
-            const spd = 660;
-            const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
-            const sides = b4.twin ? [-1, 1] : [0];
-            for (const s of sides) {
-              projectiles.push({
-                ...sTag, type: 'enemy_beam', friendly: false, damage: b4.twin ? 26 : 38,
-                beam: {
-                  length: b4.beamLength || 210, range: 660, speed: spd,
-                  width: b4.beamWidth || 2.0, color: bc, seedCannon: true,
-                },
-                x: fx + perpX * s * 8, y: fy + perpY * s * 8, z: fz + 2,
-                vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
-                age: 0, life: 1.25,
-              });
-            }
-            addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], 140, 3.2, 0.20);
-            sfx.playBeam(true);
-          } else if (b4?.weapon === 'fatum' && Math.random() < 0.40) {
-            t.vx = Math.cos(angToPlayer) * 340; t.vy = Math.sin(angToPlayer) * 340;
-            t.evadeTimer = 0.28; t.cannonTime = 0.55;
-            const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
-            const fSpd = 560;
-            for (const s of [-1, 1]) {
-              projectiles.push({
-                ...sTag, type: 'enemy_beam', friendly: false, damage: 18,
-                beam: { length: 58, range: 480, speed: fSpd, width: 1.0, color: [0.24, 1.0, 0.52] },
-                x: fx + perpX * s * 9, y: fy + perpY * s * 9, z: fz + 8,
-                vx: Math.cos(t.aimYaw) * fSpd, vy: Math.sin(t.aimYaw) * fSpd, vz: dzHeavy(fSpd),
-                age: 0, life: 1.0,
-              });
-            }
-            addWindShockwave(t.x, t.y, 102, 1.7, 260);
-            addFlashLight(fx, fy, fz + 8, 1.0, 0.40, 0.68, 95, 2.2, 0.16);
-            sfx.playQuickBoost();
-            sfx.playBeam(false);
-          } else if (b3?.beamBolt) {
-            t.cannonTime = 0.52; t.gatlingRecoil = 1.0;
-            const bc = b3.beamColor || [0.22, 1.0, 0.52];
-            const spd = 660;
-            projectiles.push({
-              ...sTag, type: 'enemy_beam', friendly: false, damage: 22,
-              beam: { length: b3.beamLength || 138, range: 640, speed: spd, width: b3.beamWidth || 1.55, color: bc },
-              x: fx, y: fy, z: fz,
-              vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
-              age: 0, life: 1.15,
-            });
-            addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], 70, 1.8, 0.12);
-            sfx.playBeam(false);
-          } else if (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam || b2?.seedCannon || b2?.greenCannon) {
-            const cSpec = (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam) ? b3 : b2;
+          const fireEnemyCannon = (spec, speed = 535, fallbackDmg = 34) => {
             t.cannonTime = 0.72; t.gatlingRecoil = 1.4;
-            const bc = cSpec.beamColor || (cSpec.greenCannon ? [0.24, 1.0, 0.50] : [1.0, 0.14, 0.22]);
-            const spd = 640;
+            const bc = spec.beamColor || (spec.greenCannon ? [0.24, 1.0, 0.50] : [1.0, 0.14, 0.22]);
             const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
-            const sides = cSpec.twin ? [-1, 1] : [0];
+            const sides = spec.twin ? [-1, 1] : [0];
             for (const s of sides) {
               projectiles.push({
-                ...sTag, type: 'enemy_beam', friendly: false, damage: cSpec.twin ? 24 : 36,
+                ...sTag, type: 'enemy_beam', friendly: false,
+                damage: Math.round((spec.twin ? Math.max(20, fallbackDmg * 0.72) : fallbackDmg) * cloakMult),
                 beam: {
-                  length: cSpec.beamLength || 195, range: 640, speed: spd,
-                  width: cSpec.beamWidth || 1.75, color: bc,
-                  ...(cSpec.seedCannon ? { seedCannon: true } : {}),
-                  ...(cSpec.greenCannon ? { greenCannon: true } : {}),
-                  ...(cSpec.homingBeam ? { homingBeam: true } : {}),
+                  length: spec.beamLength || 195, range: 640, speed,
+                  width: spec.beamWidth || 1.75, color: bc,
+                  ...(spec.seedCannon ? { seedCannon: true } : {}),
+                  ...(spec.greenCannon ? { greenCannon: true } : {}),
+                  ...(spec.homingBeam ? { homingBeam: true } : {}),
                 },
-                x: fx + perpX * s * 7, y: fy + perpY * s * 7, z: fz,
-                vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
-                age: 0, life: 1.25,
+                x: fx + perpX * s * 7, y: fy + perpY * s * 7, z: fz + 2,
+                vx: Math.cos(t.aimYaw) * speed, vy: Math.sin(t.aimYaw) * speed, vz: dzHeavy(speed),
+                age: 0, life: 1.38,
               });
             }
             addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], 125, 3.0, 0.18);
             sfx.playBeam(true);
-          } else if (b3?.railgun) {
+          };
+          const fireEnemyBazooka = () => {
+            t.cannonTime = 0.62; t.gatlingRecoil = 1.3;
+            const spd = 300;
+            projectiles.push({
+              ...sTag, type: 'bazooka_rocket', friendly: false, damage: Math.round(32 * cloakMult), sdMesh: '0435', smokeTimer: 0,
+              x: fx, y: fy, z: fz + 3, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
+              age: 0, life: 1.85,
+            });
+            addFlashLight(fx, fy, fz + 3, 1.0, 0.72, 0.30, 96, 2.5, 0.14);
+            sfx.playMetalSlugExplosion(false);
+          };
+          const fireEnemyRailgun = (spec) => {
             t.cannonTime = 0.60; t.gatlingRecoil = 1.3;
-            const spd = 560;
+            const spd = 470;
             const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
-            const count = b3.burst || (b3.twin ? 2 : 1);
+            const count = spec.burst || (spec.twin ? 2 : 1);
             for (let r = 0; r < count; r++) {
               const s = (r - (count - 1) * 0.5) * 8;
               projectiles.push({
-                ...sTag, type: 'asr_slug', friendly: false, damage: count >= 3 ? 18 : 28, trailTimer: 0,
+                ...sTag, type: 'asr_slug', friendly: false,
+                damage: Math.round((count >= 3 ? 17 : 26) * cloakMult), trailTimer: 0,
                 x: fx + perpX * s, y: fy + perpY * s, z: fz,
                 vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
-                age: 0, life: 1.35,
+                age: 0, life: 1.45,
               });
             }
             addFlashLight(fx, fy, fz, 1.0, 0.90, 0.45, 95, 2.4, 0.13);
             sfx.playAutocannon();
-          } else if (b3?.weapon === 'salvo5' || b3?.weapon === 'funnel' || b4?.weapon === 'funnel') {
-            // Providence DRAGOON: 5 emerald green beams fanning from surrounding floating pod flashes!
+          };
+          const fireEnemyDragoon = (count) => {
             t.cannonTime = 0.68;
             sfx.playBeam(true);
-            for (let fi = 0; fi < 5; fi++) {
-              const angF = (fi / 5) * Math.PI * 2 + state.time * 0.7;
+            for (let fi = 0; fi < count; fi++) {
+              const angF = (fi / count) * Math.PI * 2 + state.time * 0.7;
               const ox = t.x + Math.cos(angF) * 44;
               const oy = t.y + Math.sin(angF) * 44;
               const oz = t.z + 32 + (fi % 2) * 8;
-              const aimF = Math.atan2(tgtY - oy, tgtX - ox) + (Math.random() - 0.5) * 0.10;
-              const fSpd = 560;
-              projectiles.push({
-                ...sTag, type: 'enemy_beam', friendly: false, damage: 15,
-                beam: { length: 68, range: 520, speed: fSpd, width: 0.95, color: [0.24, 1.0, 0.50] },
-                x: ox, y: oy, z: oz, vx: Math.cos(aimF) * fSpd, vy: Math.sin(aimF) * fSpd,
-                vz: clamp(((t.targetZ ?? mech.z) + 18 - oz) / Math.max(0.08, Math.hypot(tgtX - ox, tgtY - oy) / fSpd), -130, 130),
-                age: 0, life: 1.05,
-              });
-              addFlashLight(ox, oy, oz, 0.24, 1.0, 0.52, 54, 1.8, 0.12);
-            }
-          } else if (b3?.weapon === 'boomerang') {
-            const bSpd = 335;
-            for (const s of [-1, 1]) {
-              const ba = t.aimYaw + s * 0.16;
-              projectiles.push({
-                ...sTag, type: 'boomerang', friendly: false, damage: 22, sdMesh: '1313', sdScale: 2.0, spin: 0,
-                x: fx, y: fy, z: fz, vx: Math.cos(ba) * bSpd, vy: Math.sin(ba) * bSpd, vz: dzHeavy(bSpd),
-                age: 0, life: 1.5,
-              });
-            }
-            sfx.playPlasmaBlade();
-          } else if (b3?.weapon === 'whip') {
-            t.whipCd = Math.max(0, (t.whipCd || 0) - 1.5);
-            if (distP > 85 && distP < 260 && (t.whipCd || 0) <= 0) {
-              t.whipCd = 5.5 + Math.random() * 2.0;
-              fireHeatRod(t, false, tgtX, tgtY, (t.targetZ ?? mech.z) + 18);
-            }
-          } else if (b3?.weapon === 'rush') {
-            t.vx = Math.cos(angToPlayer) * 350; t.vy = Math.sin(angToPlayer) * 350;
-            t.evadeTimer = 0.28; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.25;
-            t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
-            addWindShockwave(t.x, t.y, 92, 1.5, 250);
-            sfx.playQuickBoost();
-          } else if (b3?.weapon === 'missile' || b2?.weapon === 'missile') {
-            const mc = Math.min(4, b3?.weapon === 'missile' ? (b3.count || 3) : (b2.count || 3));
-            launchEnemyMissiles(mc, 19, 26);
-          } else if (b3?.weapon === 'bazooka' || b2?.weapon === 'bazooka') {
-            t.cannonTime = 0.62; t.gatlingRecoil = 1.3;
-            const spd = 345;
-            projectiles.push({
-              ...sTag, type: 'bazooka_rocket', friendly: false, damage: 34, sdMesh: '0435', smokeTimer: 0,
-              x: fx, y: fy, z: fz + 3, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
-              age: 0, life: 1.8,
-            });
-            addFlashLight(fx, fy, fz + 3, 1.0, 0.72, 0.30, 96, 2.5, 0.14);
-            sfx.playMetalSlugExplosion(false);
-          } else if (b3?.weapon === 'vulcan') {
-            const vSpd = 460;
-            const enemyHeadTwin = !!b3.headTwin;
-            const enemyTick = () => {
-              if (t.hp <= 0 || state.gameOver || state.mode !== 'playing') return;
-              const mList = enemyHeadTwin
-                ? getHeadVulcanMuzzles(t, t.aimYaw, t.type, false)
-                : [[t.x + Math.cos(t.aimYaw) * 14, t.y + Math.sin(t.aimYaw) * 14, t.z + 20]];
-              for (const [ox, oy, oz] of mList) {
-                const va = t.aimYaw + (Math.random() - 0.5) * 0.06;
+              const emit = () => {
+                if (t.hp <= 0 || state.gameOver || state.mode !== 'playing') return;
+                const aimF = Math.atan2(tgtY - oy, tgtX - ox) + (Math.random() - 0.5) * 0.10;
+                const fSpd = 480;
                 projectiles.push({
-                  ...sTag, type: 'bullet', friendly: false, vulcan: true, damage: 7,
-                  x: ox, y: oy, z: oz,
-                  vx: Math.cos(va) * vSpd, vy: Math.sin(va) * vSpd, vz: dzHeavy(vSpd),
-                  age: 0, life: 0.85,
+                  ...sTag, type: 'enemy_beam', friendly: false, damage: Math.round(14 * cloakMult),
+                  beam: { length: 68, range: 520, speed: fSpd, width: 0.95, color: [0.24, 1.0, 0.50] },
+                  x: ox, y: oy, z: oz, vx: Math.cos(aimF) * fSpd, vy: Math.sin(aimF) * fSpd,
+                  vz: clamp(((t.targetZ ?? mech.z) + 18 - oz) / Math.max(0.08, Math.hypot(tgtX - ox, tgtY - oy) / fSpd), -130, 130),
+                  age: 0, life: 1.15,
                 });
-              }
-              sfx.playAutocannon(true);
-            };
-            for (let v = 0; v < 4; v++) {
-              if (v === 0) enemyTick();
-              else delayedBlasts.push({ delay: v * 0.075, fn: enemyTick });
+                addFlashLight(ox, oy, oz, 0.24, 1.0, 0.52, 54, 1.8, 0.12);
+              };
+              if (count <= 5) emit();
+              else delayedBlasts.push({ delay: fi * 0.08, fn: emit });
+            }
+          };
+
+          // Build weighted move list across ALL owned weapon slots!
+          const moves = [];
+          if (!b2 && distP < (isMeleeSpec ? 155 : 125)) {
+            moves.push({ w: isMeleeSpec ? 3.2 : 1.6, fn: () => {
+              t.vx = Math.cos(angToPlayer) * 325; t.vy = Math.sin(angToPlayer) * 325;
+              t.evadeTimer = 0.26; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.32;
+              t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
+              sfx.playQuickBoost();
+            }});
+          }
+          // Slot 4 signature weapons (Freedom Full Burst, Justice Fatum-00, Providence DRAGOONs, METEOR cannons)
+          if (b4) {
+            if (b4.seedCannon) {
+              moves.push({ w: 2.4, fn: () => {
+                fireEnemyCannon(b4, 535, 36);
+                if (b3?.railgun) {
+                  addFloatingText(t.x, t.y, t.z + 46, 'FULL BURST!', '#ff7a90', 1.08, 0.85);
+                  delayedBlasts.push({
+                    delay: 0.15,
+                    fn: () => {
+                      if (t.hp <= 0 || state.gameOver || state.mode !== 'playing') return;
+                      const ra = t.aimYaw;
+                      const rPerpX = -Math.sin(ra), rPerpY = Math.cos(ra);
+                      const rSpd = 475;
+                      for (const rs of [-1, 1]) {
+                        projectiles.push({
+                          ...sTag, type: 'asr_slug', friendly: false, damage: 22, trailTimer: 0,
+                          x: t.x + Math.cos(ra) * 18 + rPerpX * rs * 10,
+                          y: t.y + Math.sin(ra) * 18 + rPerpY * rs * 10,
+                          z: t.z + 20,
+                          vx: Math.cos(ra) * rSpd, vy: Math.sin(ra) * rSpd, vz: dzHeavy(rSpd),
+                          age: 0, life: 1.45,
+                        });
+                      }
+                      sfx.playAutocannon(true);
+                    },
+                  });
+                }
+              }});
+            } else if (b4.weapon === 'fatum') {
+              moves.push({ w: isMeleeSpec ? 2.8 : 2.4, fn: () => {
+                t.vx = Math.cos(angToPlayer) * 355; t.vy = Math.sin(angToPlayer) * 355;
+                t.evadeTimer = 0.28; t.cannonTime = 0.55;
+                const perpX = -Math.sin(t.aimYaw), perpY = Math.cos(t.aimYaw);
+                const fSpd = 475;
+                for (const s of [-1, 1]) {
+                  projectiles.push({
+                    ...sTag, type: 'enemy_beam', friendly: false, damage: Math.round(18 * cloakMult),
+                    beam: { length: 58, range: 480, speed: fSpd, width: 1.0, color: [0.24, 1.0, 0.52] },
+                    x: fx + perpX * s * 9, y: fy + perpY * s * 9, z: fz + 8,
+                    vx: Math.cos(t.aimYaw) * fSpd, vy: Math.sin(t.aimYaw) * fSpd, vz: dzHeavy(fSpd),
+                    age: 0, life: 1.15,
+                  });
+                }
+                if (distP < 195) {
+                  delayedBlasts.push({
+                    delay: 0.18,
+                    fn: () => {
+                      if (t.hp <= 0 || state.gameOver || state.mode !== 'playing' || (t.slashTime || 0) > 0) return;
+                      const dtgtX = (t.currentTarget && t.currentTarget.hp > 0) ? t.currentTarget.x : mech.x;
+                      const dtgtY = (t.currentTarget && t.currentTarget.hp > 0) ? t.currentTarget.y : mech.y;
+                      if (Math.hypot(dtgtX - t.x, dtgtY - t.y) < 135) {
+                        t.slashStep = 0; t.slashDur = strikes[0].duration * 1.25;
+                        t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
+                        sfx.playPlasmaBlade();
+                      }
+                    },
+                  });
+                }
+                addWindShockwave(t.x, t.y, 102, 1.7, 260);
+                addFlashLight(fx, fy, fz + 8, 1.0, 0.40, 0.68, 95, 2.2, 0.16);
+                sfx.playQuickBoost();
+                sfx.playBeam(false);
+              }});
+            } else if (b4.weapon === 'funnel') {
+              moves.push({ w: 2.4, fn: () => fireEnemyDragoon(6) });
+            }
+          }
+          // Slot 3 weapons (includes Blitz Mirage Colloid + 3-burst railgun!)
+          if (b3) {
+            if ((b3.stealthDur || 0) > 0) {
+              moves.push({ w: (t.stealthCd || 0) <= 0 ? 3.5 : 2.0, fn: () => {
+                if ((t.stealthCd || 0) <= 0) {
+                  t.stealthTimer = 4.0;
+                  t.stealthCd = 15.0;
+                  const side = Math.random() < 0.5 ? 1 : -1;
+                  const da = angToPlayer + Math.PI * 0.35 * side;
+                  t.vx = Math.cos(da) * 340;
+                  t.vy = Math.sin(da) * 340;
+                  t.evadeTimer = 0.28;
+                  addFlashLight(t.x, t.y, t.z + 20, 0.55, 0.88, 1.0, 95, 2.4, 0.22);
+                  addParticle({
+                    x: t.x, y: t.y, z: t.z + 18, vx: 0, vy: 0, vz: 6,
+                    size: 20, growRate: 64, sprite: 20, age: 0, life: 0.28,
+                    r: 0.52, g: 0.88, b: 1.0, alpha: 0.85, emissive: true,
+                  });
+                  addFloatingText(t.x, t.y, t.z + 40, 'MIRAGE COLLOID!', '#67e8f9', 0.95, 0.90);
+                  sfx.playQuickBoost();
+                }
+                fireEnemyRailgun(b3);
+              }});
+            } else if (b3.beamBolt) {
+              moves.push({ w: 2.0, fn: () => {
+                t.cannonTime = 0.52; t.gatlingRecoil = 1.0;
+                const bc = b3.beamColor || [0.22, 1.0, 0.52];
+                const spd = 540;
+                projectiles.push({
+                  ...sTag, type: 'enemy_beam', friendly: false, damage: Math.round(22 * cloakMult),
+                  beam: { length: b3.beamLength || 138, range: 640, speed: spd, width: b3.beamWidth || 1.55, color: bc },
+                  x: fx, y: fy, z: fz, vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
+                  age: 0, life: 1.28,
+                });
+                addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], 70, 1.8, 0.12);
+                sfx.playBeam(false);
+              }});
+            } else if (b3.seedCannon || b3.greenCannon || b3.homingBeam) {
+              moves.push({ w: 2.0, fn: () => fireEnemyCannon(b3, b3.homingBeam ? 490 : 535, 34) });
+            } else if (b3.railgun) {
+              moves.push({ w: 2.0, fn: () => fireEnemyRailgun(b3) });
+            } else if (b3.weapon === 'salvo5' || b3.weapon === 'funnel') {
+              moves.push({ w: 2.0, fn: () => fireEnemyDragoon(5) });
+            } else if (b3.weapon === 'boomerang') {
+              moves.push({ w: 2.0, fn: () => {
+                const bSpd = 295;
+                for (const s of [-1, 1]) {
+                  const ba = t.aimYaw + s * 0.16;
+                  projectiles.push({
+                    ...sTag, type: 'boomerang', friendly: false, damage: Math.round(20 * cloakMult), sdMesh: '1313', sdScale: 2.0, spin: 0,
+                    x: fx, y: fy, z: fz, vx: Math.cos(ba) * bSpd, vy: Math.sin(ba) * bSpd, vz: dzHeavy(bSpd),
+                    age: 0, life: 1.6,
+                  });
+                }
+                sfx.playPlasmaBlade();
+              }});
+            } else if (b3.weapon === 'whip' && distP > 85 && distP < 270 && (t.whipCd || 0) <= 0) {
+              moves.push({ w: isMeleeSpec ? 2.6 : 2.0, fn: () => {
+                t.whipCd = 5.5 + Math.random() * 2.0;
+                fireHeatRod(t, false, tgtX, tgtY, (t.targetZ ?? mech.z) + 18);
+              }});
+            } else if (b3.weapon === 'rush') {
+              moves.push({ w: isMeleeSpec ? 2.6 : 2.0, fn: () => {
+                t.vx = Math.cos(angToPlayer) * 350; t.vy = Math.sin(angToPlayer) * 350;
+                t.evadeTimer = 0.28; t.slashStep = 0; t.slashDur = strikes[0].duration * 1.25;
+                t.slashTime = t.slashDur; t.slashHitDone = false; t.burstLeft = 0;
+                addWindShockwave(t.x, t.y, 92, 1.5, 250);
+                sfx.playQuickBoost();
+              }});
+            } else if (b3.weapon === 'missile') {
+              const mc = (b3.count || 3) >= 12 ? 6 : Math.min(4, b3.count || 3);
+              moves.push({ w: 2.0, fn: () => launchEnemyMissiles(mc, 18, 26) });
+            } else if (b3.weapon === 'bazooka') {
+              moves.push({ w: 2.0, fn: fireEnemyBazooka });
+            } else if (b3.weapon === 'vulcan') {
+              moves.push({ w: 1.8, fn: () => {
+                const vSpd = 410;
+                const enemyHeadTwin = !!b3.headTwin;
+                const enemyTick = () => {
+                  if (t.hp <= 0 || state.gameOver || state.mode !== 'playing') return;
+                  const mList = enemyHeadTwin
+                    ? getHeadVulcanMuzzles(t, t.aimYaw, t.type, false)
+                    : [[t.x + Math.cos(t.aimYaw) * 14, t.y + Math.sin(t.aimYaw) * 14, t.z + 20]];
+                  for (const [ox, oy, oz] of mList) {
+                    const va = t.aimYaw + (Math.random() - 0.5) * 0.06;
+                    projectiles.push({
+                      ...sTag, type: 'bullet', friendly: false, vulcan: true, damage: Math.round(7 * cloakMult),
+                      x: ox, y: oy, z: oz, vx: Math.cos(va) * vSpd, vy: Math.sin(va) * vSpd, vz: dzHeavy(vSpd),
+                      age: 0, life: 0.9,
+                    });
+                  }
+                  sfx.playAutocannon(true);
+                };
+                for (let v = 0; v < 4; v++) {
+                  if (v === 0) enemyTick();
+                  else delayedBlasts.push({ delay: v * 0.075, fn: enemyTick });
+                }
+              }});
+            }
+          }
+          // Slot 2 ranged weapons (Buster shotgun, Launcher missiles, Calamity bazooka, Verde Buster cannon!)
+          if (b2) {
+            if (b2.weapon === 'shotgun') {
+              moves.push({ w: distP < 220 ? 3.0 : 1.5, fn: () => {
+                const pc = 7;
+                for (let k = 0; k < pc; k++) {
+                  const sa = t.aimYaw + (k - (pc - 1) * 0.5) * 0.08;
+                  projectiles.push({
+                    ...sTag, type: 'enemy_bolt', friendly: false, damage: Math.round(11 * cloakMult), lit: k % 2 === 0,
+                    x: fx, y: fy, z: fz, vx: Math.cos(sa) * 310, vy: Math.sin(sa) * 310, vz: dzHeavy(310), age: 0, life: 0.85,
+                  });
+                }
+                addFlashLight(fx, fy, fz, 1.0, 0.85, 0.42, 90, 2.2, 0.09);
+                sfx.playShotgun();
+              }});
+            } else if (b2.weapon === 'missile') {
+              moves.push({ w: 2.0, fn: () => launchEnemyMissiles(Math.min(4, b2.count || 4), 18, 28) });
+            } else if (b2.weapon === 'bazooka') {
+              moves.push({ w: 2.0, fn: fireEnemyBazooka });
+            } else if (b2.seedCannon || b2.greenCannon) {
+              moves.push({ w: 2.2, fn: () => fireEnemyCannon(b2, 540, 36) });
+            }
+          }
+
+          if (moves.length > 0) {
+            let totalW = 0;
+            for (const m of moves) totalW += m.w;
+            let pick = Math.random() * totalW;
+            for (const m of moves) {
+              pick -= m.w;
+              if (pick <= 0) { m.fn(); break; }
             }
           }
         }
@@ -10640,16 +10877,23 @@ function buildRenderFrame() {
     const unitId=t.type?.replace(/^boss_/,'');
     if (t.isMs && heroModels[unitId]?.inspection) {
       t.muzzlePos ??= {};
-      drawMotion(voxelDraws, heroModels, resolveDisplayModelId(unitId, (t.cannonTime || 0) > 0), enemyMotion(t), t.muzzlePos);
-      if (!activeSpaceMode && getActiveMap().hasWaterSlow && (t.z || 0) < 1 && getActiveCityMap().isWater(t.x, t.y)) {
-        const erp = 1.0 + Math.sin(state.time * 7.2 + (t.id || 0)) * 0.14;
-        renderParticles.push({
-          x: t.x, y: t.y, z: 0.6, size: 22 * erp, scaleY: 0.58,
-          sprite: 20, rot: 0, r: 0.80, g: 0.96, b: 1.0, alpha: 0.70, emissive: false,
-        });
+      const enemyCloakActive = (t.stealthTimer || 0) > 0 && (t.stealthTimer > 0.8 || (Math.floor(state.time * 16) % 2 === 0));
+      if (enemyCloakActive) {
+        t.muzzlePos.x = t.x + Math.cos(t.aimYaw) * 16;
+        t.muzzlePos.y = t.y + Math.sin(t.aimYaw) * 16;
+        t.muzzlePos.z = (t.z || 0) + 21;
+      } else {
+        drawMotion(voxelDraws, heroModels, resolveDisplayModelId(unitId, (t.cannonTime || 0) > 0), enemyMotion(t), t.muzzlePos);
+        if (!activeSpaceMode && getActiveMap().hasWaterSlow && (t.z || 0) < 1 && getActiveCityMap().isWater(t.x, t.y)) {
+          const erp = 1.0 + Math.sin(state.time * 7.2 + (t.id || 0)) * 0.14;
+          renderParticles.push({
+            x: t.x, y: t.y, z: 0.6, size: 22 * erp, scaleY: 0.58,
+            sprite: 20, rot: 0, r: 0.80, g: 0.96, b: 1.0, alpha: 0.70, emissive: false,
+          });
+        }
+        shadows.push({ x: t.x, y: t.y, z: t.z + 21, radius: t.isBoss ? 22 : 19 });
+        if (t.isBoss) lights.push({ x: t.x, y: t.y, z: t.z + 26, r: 1.0, g: 0.82, b: 0.45, radius: 64, intensity: 0.75 });
       }
-      shadows.push({ x: t.x, y: t.y, z: t.z + 21, radius: t.isBoss ? 22 : 19 });
-      if (t.isBoss) lights.push({ x: t.x, y: t.y, z: t.z + 26, r: 1.0, g: 0.82, b: 0.45, radius: 64, intensity: 0.75 });
     } else if (t.type === 'charred_ms' && heroModels[t.wreckModelId]?.inspection) {
       drawMotion(voxelDraws, heroModels, t.wreckModelId, {
         x: t.x, y: t.y, z: t.z - 2.5,
@@ -12385,7 +12629,8 @@ function drawHud(frame) {
   } else if (b3) {
     const stActive = (b3.stealthDur || 0) > 0 && (mech.stealthTimer || 0) > 0.01;
     const bazReady = mech.specialAmmo > 0 && mech.twinBazReloadTimer <= 0;
-    const bazMaxCd = Math.max(2.5, b3.cd * mech.missileCdMult);
+    const bazMinCd = (b3.stealthDur || 0) > 0 ? (b3.stealthDur + 7.0) : 2.5;
+    const bazMaxCd = Math.max(bazMinCd, b3.cd * mech.missileCdMult);
     const bazRatio = stActive
       ? clamp(mech.stealthTimer / Math.max(0.1, mech.stealthMaxDur || b3.stealthDur || 5.0), 0, 1)
       : (bazReady

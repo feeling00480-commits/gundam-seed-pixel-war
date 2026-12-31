@@ -384,7 +384,7 @@ export const UPGRADE_POOL = [
     id: 'evade_salvo',
     synergy: true,
     name: '迴避反擊齊射',
-    desc: '推進閃避時自動朝最近敵軍發射 2 枚追蹤飛彈（每層 +1 枚，冷卻 2.0s）。',
+    desc: '推進閃避時自動以武裝 1 朝最近敵軍反擊 2 發（不耗彈藥，每層 +1 發，冷卻 2.0s）。',
     apply: (m) => { m.synEvadeSalvo = (m.synEvadeSalvo || 0) + 1; },
   },
 ];
@@ -401,7 +401,7 @@ export const UPGRADE_VISUALS = {
   qb_overdrive:   { icon: 'assets/ui/icon_rifle.webp',    accent: '#ffd452', serial: 'SYN-01' },
   melee_siphon:   { icon: 'assets/ui/icon_saber.webp',    accent: '#52f5c0', serial: 'SYN-02' },
   chain_detonate: { icon: 'assets/ui/icon_bazooka.webp',  accent: '#ff7048', serial: 'SYN-03' },
-  evade_salvo:    { icon: 'assets/ui/icon_missile.webp',  accent: '#6ce2ff', serial: 'SYN-04' },
+  evade_salvo:    { icon: 'assets/ui/icon_rifle.webp',    accent: '#6ce2ff', serial: 'SYN-04' },
 };
 
 export const BOSS_META = Object.fromEntries(
