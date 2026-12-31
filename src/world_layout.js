@@ -55,15 +55,7 @@ export function buildRuinsStaticBuildings(cityMeshes) {
     makeOverpassStatic(cityMeshes, 768, 560),
     makeOverpassStatic(cityMeshes, 768, 996),
 
-    // 8 Multi-Story Brutalist Corner Buildings evenly framing inner blocks & outer quadrants
-    makeBoxStatic(cityMeshes.ruinA, 540, 520, 0, 25, 21, 34, 36),
-    makeBoxStatic(cityMeshes.ruinB, 996, 518, Math.PI, 25, 21, 28, 34),
-    makeBoxStatic(cityMeshes.ruinB, 536, 1016, Math.PI * 0.5, 25, 21, 28, 34),
-    makeBoxStatic(cityMeshes.ruinA, 1002, 1018, -Math.PI * 0.5, 25, 21, 34, 36),
-    makeBoxStatic(cityMeshes.ruinB, 258, 252, 0, 25, 21, 28, 34),
-    makeBoxStatic(cityMeshes.ruinA, 1278, 256, Math.PI, 25, 21, 34, 36),
-    makeBoxStatic(cityMeshes.ruinA, 260, 1278, Math.PI * 0.5, 25, 21, 34, 36),
-    makeBoxStatic(cityMeshes.ruinB, 1276, 1280, -Math.PI * 0.5, 25, 21, 28, 34),
+    // (The 8 multi-story corner ruin buildings are now sparse multi-stage destructible buildings via destructible_buildings.js!)
 
     // 8 L-Shaped Bombed-Out Corner Ruin Walls evenly distributed across all 4 quadrants & flanks
     makeLRuinStatic(cityMeshes, 610, 646, 0),
@@ -147,6 +139,16 @@ export function getFloorHeightAt(staticBuildings, hasBuildings, x, y, currentZ, 
   if (!hasBuildings) return baseFloor;
   let floorZ = baseFloor;
   for (const sb of staticBuildings) {
+    if (sb.ramp) {
+      const rm = sb.ramp;
+      if (x >= rm.x0 - 4 && x <= rm.x1 + 4 && y >= rm.y0 - 4 && y <= rm.y1 + 4) {
+        const t = rm.axis === 'x'
+          ? clamp((x - rm.x0) / Math.max(1, rm.x1 - rm.x0), 0, 1)
+          : clamp((y - rm.y0) / Math.max(1, rm.y1 - rm.y0), 0, 1);
+        const rz = rm.z0 + (rm.z1 - rm.z0) * t;
+        if (currentZ >= rz - 7) floorZ = Math.max(floorZ, rz);
+      }
+    }
     for (const c of sb.colliders) {
       if (x >= c.x0 - 6 && x <= c.x1 + 6 && y >= c.y0 - 6 && y <= c.y1 + 6) {
         if (currentZ >= c.z1 - 6) floorZ = Math.max(floorZ, c.z1);
@@ -263,61 +265,41 @@ export function buildDesertStaticBuildings(desertMeshes) {
 
 // ======================== ONOGORO ISLAND STATIC LAYOUT ========================
 export function buildOnogoroStaticBuildings(onogoroMeshes) {
-  const mkGantry = (x, y) => ({
-    mesh: onogoroMeshes.orbGantry, x, y, z: 0, rot: buildRot3(0),
-    colliders: [
-      { x0: x - 42, x1: x - 30, y0: y - 10, y1: y + 10, z0: 0, z1: 22 },
-      { x0: x + 30, x1: x + 42, y0: y - 10, y1: y + 10, z0: 0, z1: 22 },
-      { x0: x - 50, x1: x + 50, y0: y - 14, y1: y + 14, z0: 20, z1: 26 },
-    ],
-    shadow: { x, y, z: 25, radius: 48 },
-  });
-
   const list = [
-    // North Concrete Dock: 2 Jumpable Orb Port Gantries
-    mkGantry(545, 470),
-    mkGantry(991, 470),
+    // (2 disconnected port gantries removed; 4 MS hangar sheds, 4 command buildings & 5 bunkers
+    //  are now live per-voxel destructible buildings via buildOnogoroDestructibles!)
 
-    // 4 Sleek Orb Coastal Defense Command Buildings
-    makeBoxStatic(onogoroMeshes.orbCommandA, 310, 320, 0, 24, 20, 32, 36),
-    makeBoxStatic(onogoroMeshes.orbCommandA, 1226, 320, Math.PI, 24, 20, 32, 36),
-    makeBoxStatic(onogoroMeshes.orbCommandB, 360, 560, 0, 24, 20, 24, 34),
-    makeBoxStatic(onogoroMeshes.orbCommandB, 1176, 560, Math.PI, 24, 20, 24, 34),
-
-    // 3 Coastal Defense Bunkers overlooking seawall + 2 on West/East Jetties
-    makeBoxStatic(onogoroMeshes.orbBunker, 625, 628, 0, 17, 13, 16, 22),
-    makeBoxStatic(onogoroMeshes.orbBunker, 911, 628, 0, 17, 13, 16, 22),
-    makeBoxStatic(onogoroMeshes.orbBunker, 768, 335, 0, 17, 13, 16, 22),
-    makeBoxStatic(onogoroMeshes.orbBunker, 320, 915, 0, 17, 13, 16, 22),
-    makeBoxStatic(onogoroMeshes.orbBunker, 1216, 915, 0, 17, 13, 16, 22),
-
-    // 8 Port Shipping Containers across Dock Lanes & Jetties
-    makeBoxStatic(onogoroMeshes.orbContainerBlue, 520, 365, 0.04, 18, 8, 15, 20),
-    makeBoxStatic(onogoroMeshes.orbContainerWhite, 1016, 365, -0.04, 18, 8, 15, 20),
+    // 10 Port Shipping Containers across Extended Upper Apron, Dock Lanes & Jetties (clear of all hangars & buildings!)
+    makeBoxStatic(onogoroMeshes.orbContainerBlue, 240, 230, 0.02, 18, 8, 15, 20),
+    makeBoxStatic(onogoroMeshes.orbContainerWhite, 1296, 230, -0.02, 18, 8, 15, 20),
+    makeBoxStatic(onogoroMeshes.orbContainerBlue, 520, 352, 0.04, 18, 8, 15, 20),
+    makeBoxStatic(onogoroMeshes.orbContainerWhite, 1016, 352, -0.04, 18, 8, 15, 20),
     makeBoxStatic(onogoroMeshes.orbContainerOrange, 480, 610, 0, 18, 8, 15, 20),
     makeBoxStatic(onogoroMeshes.orbContainerBlue, 1056, 610, 0, 18, 8, 15, 20),
     makeBoxStatic(onogoroMeshes.orbContainerWhite, 320, 770, Math.PI * 0.5, 18, 8, 15, 20),
     makeBoxStatic(onogoroMeshes.orbContainerOrange, 1216, 770, Math.PI * 0.5, 18, 8, 15, 20),
-    makeBoxStatic(onogoroMeshes.orbContainerWhite, 680, 405, 0, 18, 8, 15, 20),
-    makeBoxStatic(onogoroMeshes.orbContainerBlue, 856, 405, 0, 18, 8, 15, 20),
+    makeBoxStatic(onogoroMeshes.orbContainerWhite, 695, 230, 0, 18, 8, 15, 20),
+    makeBoxStatic(onogoroMeshes.orbContainerBlue, 841, 230, 0, 18, 8, 15, 20),
 
-    // 10 Basalt Sea Stacks & Coastal Reefs in Southern Ocean & Offshore Island
-    makeBoxStatic(onogoroMeshes.seaRockLarge, 525, 835, 0.35, 19, 16, 22, 26),
-    makeBoxStatic(onogoroMeshes.seaRockLarge, 1010, 845, -0.42, 19, 16, 22, 26),
-    makeBoxStatic(onogoroMeshes.seaRockSmall, 675, 925, 0.18, 13, 11, 14, 18),
-    makeBoxStatic(onogoroMeshes.seaRockSmall, 860, 915, -0.22, 13, 11, 14, 18),
+    // 10 Basalt Sea Stacks & Coastal Reefs in Southern Ocean & Offshore Island (clear of patrol ships!)
+    makeBoxStatic(onogoroMeshes.seaRockLarge, 435, 965, 0.35, 19, 16, 22, 26),
+    makeBoxStatic(onogoroMeshes.seaRockLarge, 1095, 965, -0.42, 19, 16, 22, 26),
+    makeBoxStatic(onogoroMeshes.seaRockSmall, 675, 945, 0.18, 13, 11, 14, 18),
+    makeBoxStatic(onogoroMeshes.seaRockSmall, 860, 945, -0.22, 13, 11, 14, 18),
     makeBoxStatic(onogoroMeshes.seaRockLarge, 465, 1120, 0.55, 19, 16, 22, 26),
     makeBoxStatic(onogoroMeshes.seaRockLarge, 1068, 1110, -0.30, 19, 16, 22, 26),
     makeBoxStatic(onogoroMeshes.seaRockSmall, 768, 1145, 0.08, 13, 11, 14, 18),
-    makeBoxStatic(onogoroMeshes.seaRockSmall, 635, 1285, 0.40, 13, 11, 14, 18),
-    makeBoxStatic(onogoroMeshes.seaRockLarge, 920, 1275, -0.28, 19, 16, 22, 26),
+    makeBoxStatic(onogoroMeshes.seaRockSmall, 635, 1245, 0.40, 13, 11, 14, 18),
+    makeBoxStatic(onogoroMeshes.seaRockLarge, 920, 1245, -0.28, 19, 16, 22, 26),
     makeBoxStatic(onogoroMeshes.seaRockSmall, 290, 1165, 0.15, 13, 11, 14, 18),
   ];
 
-  // 8 Orb Naval Floodlight Towers lining the seawall & jetties
+  // 13 Orb Naval Floodlight Towers lining the extended upper base, seawall & jetties
   const lamps = [
     [415, 668, 0], [585, 668, 0], [768, 668, 0], [951, 668, 0], [1121, 668, 0],
     [320, 956, 0], [1216, 956, 0], [768, 490, Math.PI],
+    [345, 265, Math.PI], [768, 250, Math.PI], [1191, 265, Math.PI],
+    [165, 515, 0], [1371, 515, 0],
   ];
   for (const [lx, ly, yaw] of lamps) {
     list.push({

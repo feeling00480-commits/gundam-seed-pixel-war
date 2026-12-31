@@ -23,7 +23,37 @@ import {
 import {
   generateRuinedCityMap, buildGrassFieldData, buildRuinedStructures,
   generateDesertMap, generateOnogoroMap, buildDesertStructures, buildOnogoroStructures,
-} from './assets_city.js?v=2.0';
+  generateMetropolisMap, buildMetropolisStructures, buildMetropolisVehicles, buildOnogoroNavalShip,
+} from './assets_city.js?v=2.3';
+import {
+  createDestructibleBuildingSystem,
+  disposeDestructibleBuildings,
+  buildMetropolisDestructibles,
+  buildMetropolisStaticScenery,
+  buildRuinsDestructibles,
+  buildOnogoroDestructibles,
+  rebuildBuildingShadowMap,
+  getDestructibleBuildingFloorZ,
+  resolveDestructibleBuildingCollisions,
+  hitDestructibleBuilding,
+  carveBuildingImpact,
+  splashDestructibleBuildings,
+  updateDestructibleBuildings,
+  pushDestructibleBuildingDraws,
+} from './destructible_buildings.js?v=2.1';
+import {
+  createMetropolisTraffic,
+  hitTrafficVehicle,
+  updateMetropolisTraffic,
+  pushMetropolisTrafficDraws,
+} from './metropolis_traffic.js?v=1.0';
+import {
+  createOnogoroNavalShips,
+  updateOnogoroNavalShips,
+  getOnogoroShipFloorZ,
+  resolveOnogoroShipCollisions,
+  pushOnogoroShipDraws,
+} from './onogoro_ships.js?v=1.0';
 import { loadPixelPortraits, getPixelPortrait, getPortraitDataUrl } from './portraits.js?v=2.5';
 import { createModelLoader } from './model_loader.js?v=2.8';
 import {
@@ -45,7 +75,7 @@ import {
   BASE_RELOAD_DUR, MELEE_DASH_MAX_DIST, MELEE_HITSTUN_DUR,
   MELEE_PROTECT_HITS, MELEE_PROTECT_DUR, MELEE_CHAIN_WINDOW,
   WHIP_PARALYSIS_DUR, BASE_DASH_CD,
-  LIGHTING_PRESETS, SPACE_LIGHTING, DESERT_LIGHTING, COASTAL_LIGHTING, MAP_CONFIGS, FACTIONS,
+  LIGHTING_PRESETS, SPACE_LIGHTING, DESERT_LIGHTING, COASTAL_LIGHTING, METROPOLIS_LIGHTING, MAP_CONFIGS, FACTIONS,
   PLAYABLE_UNITS, HANGAR_CATALOG, HANGAR_WEAPONS, UPGRADE_POOL,
   UPGRADE_VISUALS, BOSS_META, RIG_TINTS, PILOT_COMMS_URLS,
   HUD_WEAPON_KEYS, HUD_WEAPON_EXT, getWeaponArtKey, SD_FACTION_POOLS,
@@ -125,6 +155,7 @@ function getActiveUnit() {
 }
 
 function getTierDiffRate(unit = getActiveUnit()) {
+  if (unit.tier === 'S') return 2.15;
   if (unit.tier === 'A') return 1.75;
   if (unit.tier === 'B') return 1.35;
   return 1.0;
@@ -739,6 +770,39 @@ const grassField = buildGrassFieldData(cityMap, buildingFootprints, IS_MOBILE_DE
 const ruinsGrass = renderer.createGrassVao(grassField.data, grassField.count);
 renderer.setGrassVao(ruinsGrass.vao, ruinsGrass.count);
 
+let destrBldSys = createDestructibleBuildingSystem(buildRuinsDestructibles(renderer));
+let metropolisTraffic = null;
+let metroVehicleMeshes = null;
+let onogoroShips = null;
+
+function getActiveDestrBuildings() {
+  return (state.mode === 'playing' && destrBldSys) ? destrBldSys.buildings : null;
+}
+
+function getBuildingDamageCallbacks() {
+  return {
+    addParticle,
+    addFlashLight,
+    addScorch,
+    addFloatingText,
+    damageTarget,
+    damagePlayer,
+    spawnMetalSlugExplosion,
+    updateDynamicVoxelMesh: (mesh, data, count) => renderer.updateDynamicVoxelMesh(mesh, data, count),
+    onBuildingCollapsed() {
+      if (destrBldSys) {
+        const am = getActiveMap();
+        const sunDir = am.isMetropolis
+          ? METROPOLIS_LIGHTING.sunDir
+          : (am.hasWaterSlow ? COASTAL_LIGHTING.sunDir : LIGHTING_PRESETS[0].sunDir);
+        rebuildBuildingShadowMap(destrBldSys, getActiveStaticBuildings(), sunDir, renderer);
+      }
+    },
+    addShake(amt) { state.shake = Math.min(15, Math.max(state.shake, amt)); },
+    sfxCollapse() { sfx.playMetalSlugExplosion(true); },
+  };
+}
+
 theaterCache.ruins = {
   map: cityMap,
   staticBuildings,
@@ -749,7 +813,7 @@ theaterCache.ruins = {
 };
 
 function ensureGroundTheater(mapId) {
-  const tid = (mapId === 'african_desert' || mapId === 'onogoro') ? mapId : 'ruins';
+  const tid = (mapId === 'african_desert' || mapId === 'onogoro' || mapId === 'metropolis') ? mapId : 'ruins';
   if (theaterCache[tid]) return theaterCache[tid];
   if (tid === 'african_desert') {
     const baked = buildDesertStructures();
@@ -769,6 +833,7 @@ function ensureGroundTheater(mapId) {
     const baked = buildOnogoroStructures();
     const meshes = {};
     for (const [k, v] of Object.entries(baked)) meshes[k] = renderer.uploadVoxelMesh(v);
+    const shipMesh = renderer.uploadVoxelMesh(buildOnogoroNavalShip());
     const buildings = buildOnogoroStaticBuildings(meshes);
     const map = generateOnogoroMap();
     const tex = renderer.createCityTextures(map.albedo, map.masks, map.width, map.height);
@@ -777,18 +842,59 @@ function ensureGroundTheater(mapId) {
     const gv = renderer.createGrassVao(gf.data, gf.count);
     theaterCache.onogoro = {
       map, staticBuildings: buildings, albedoTex: tex.albedoTex, masksTex: tex.masksTex,
-      grassVao: gv.vao, grassCount: gv.count,
+      grassVao: gv.vao, grassCount: gv.count, shipMesh,
+    };
+  } else if (tid === 'metropolis') {
+    const baked = buildMetropolisStructures();
+    const meshes = {};
+    for (const [k, v] of Object.entries(baked)) meshes[k] = renderer.uploadVoxelMesh(v);
+    const vBaked = buildMetropolisVehicles();
+    const vMeshes = {};
+    for (const [k, v] of Object.entries(vBaked)) vMeshes[k] = renderer.uploadVoxelMesh(v);
+    metroVehicleMeshes = vMeshes;
+    const scenery = buildMetropolisStaticScenery(meshes);
+    const map = generateMetropolisMap();
+    const tex = renderer.createCityTextures(map.albedo, map.masks, map.width, map.height);
+    const gf = buildGrassFieldData(map, [], IS_MOBILE_DEVICE ? 6000 : 12000);
+    const gv = renderer.createGrassVao(gf.data, gf.count);
+    theaterCache.metropolis = {
+      map, staticBuildings: scenery, albedoTex: tex.albedoTex, masksTex: tex.masksTex,
+      grassVao: gv.vao, grassCount: gv.count, destrMeshes: meshes, vehicleMeshes: vMeshes,
     };
   }
   return theaterCache[tid] || theaterCache.ruins;
 }
 
 function activateGroundTheater(mapId) {
-  const tid = (mapId === 'african_desert' || mapId === 'onogoro') ? mapId : 'ruins';
+  const tid = (mapId === 'african_desert' || mapId === 'onogoro' || mapId === 'metropolis') ? mapId : 'ruins';
   const th = ensureGroundTheater(tid);
   activeGroundTheaterId = tid;
   renderer.setGroundTextures(th.albedoTex, th.masksTex);
   renderer.setGrassVao(th.grassVao, th.grassCount);
+  if (destrBldSys) {
+    disposeDestructibleBuildings(destrBldSys, renderer);
+    destrBldSys = null;
+  }
+  if (tid === 'metropolis') {
+    destrBldSys = createDestructibleBuildingSystem(buildMetropolisDestructibles(renderer));
+    rebuildBuildingShadowMap(destrBldSys, th.staticBuildings, METROPOLIS_LIGHTING.sunDir, renderer);
+    metropolisTraffic = createMetropolisTraffic(th.vehicleMeshes, IS_MOBILE_DEVICE ? 36 : 48);
+    onogoroShips = null;
+  } else if (tid === 'ruins') {
+    destrBldSys = createDestructibleBuildingSystem(buildRuinsDestructibles(renderer));
+    rebuildBuildingShadowMap(destrBldSys, th.staticBuildings, LIGHTING_PRESETS[0].sunDir, renderer);
+    metropolisTraffic = null;
+    onogoroShips = null;
+  } else if (tid === 'onogoro') {
+    destrBldSys = createDestructibleBuildingSystem(buildOnogoroDestructibles(renderer));
+    rebuildBuildingShadowMap(destrBldSys, th.staticBuildings, COASTAL_LIGHTING.sunDir, renderer);
+    metropolisTraffic = null;
+    onogoroShips = createOnogoroNavalShips(th.shipMesh);
+  } else {
+    renderer.clearBuildingShadowMap();
+    metropolisTraffic = null;
+    onogoroShips = null;
+  }
   return th;
 }
 
@@ -961,6 +1067,7 @@ const mech = {
 
   mgDmgMult: 1.0, mgRateMult: 1.0, axeDmgMult: 1.0, axeRangeMult: 1.0, axeSpeedMult: 1.0, specialDmgMult: 1.0,
   vulcanBurstTimer: 0,
+  stealthTimer: 0, stealthMaxDur: 5.0, stealthLastX: 0, stealthLastY: 0,
   missileCount: 6, missileCdMult: 1.0, boostRegenMult: 1.0, speedMult: 1.0, qbCdMult: 1.0,
   synQbOverdrive: 0, synMeleeSiphon: 0, synChainDetonate: 0, synEvadeSalvo: 0,
   qbOverdriveTimer: 0, evadeSalvoIcd: 0,
@@ -1465,7 +1572,7 @@ function renderHangarSelectors() {
           sfx.playPlasmaBlade();
         } else if (w.key === 'w4') {
           budget = 1;
-          dur = item.id === 'O15019' ? 1.05 : 0.78;
+          dur = (item.id === 'O15019' || item.id === 'O15110') ? 1.05 : 0.78;
           sfx.playHitClank();
         } else if (w.key === 'special' && bw === 'whip') {
           budget = 0;
@@ -1497,8 +1604,23 @@ function renderHangarSelectors() {
               age: 0,
             });
           }
-        } else if (w.key === 'special' && (bw === 'vulcan' || (uMeta?.builtin3?.burst || 0) > 1)) {
-          budget = uMeta.builtin3.burst || 6;
+        } else if (w.key === 'special' && bw === 'vulcan') {
+          const vInt = uMeta.builtin3.burstInterval || 0.082;
+          if (!uMeta.builtin3.headTwin) {
+            const fireDur = uMeta.builtin3.duration || 1.02;
+            dur = fireDur + 0.31;
+            budget = Math.max(8, Math.floor((fireDur - 0.04) / vInt));
+          } else {
+            dur = Math.min(2.2, uMeta.builtin3.duration || 1.8);
+            budget = Math.max(8, Math.ceil(dur / vInt));
+          }
+          sfx.playHitClank();
+        } else if (w.key === 'special' && (uMeta?.builtin3?.stealthDur || 0) > 0) {
+          budget = uMeta.builtin3.burst || 3;
+          dur = 3.2;
+          sfx.playHitClank();
+        } else if (w.key === 'special' && (uMeta?.builtin3?.burst || 0) > 1) {
+          budget = uMeta.builtin3.burst;
           dur = Math.max(0.65, budget * (uMeta.builtin3.burstInterval || 0.06) + 0.18);
           sfx.playHitClank();
         } else if (w.key === 'rifle' && uMeta?.primaryBurst > 1) {
@@ -1520,6 +1642,9 @@ function renderHangarSelectors() {
           const actSpd = hRigMeta.actions?.shoot1?.speed || 1.2;
           hangarWindup = Math.max(0.04, (hRigMeta.muzzleNodes.slot1FireTime / actSpd) - 0.03);
           dur = Math.max(dur, hangarWindup + 0.62);
+        } else if (w.key === 'special' && bw === 'vulcan' && !uMeta.builtin3.headTwin) {
+          const actSpd3 = hRigMeta?.actions?.shoot3?.speed || 1.0;
+          hangarWindup = Math.max(0.04, ((hRigMeta?.muzzleNodes?.slot3FireTime || 0.167) / actSpd3) - 0.02);
         } else if (w.key === 'special' && bw === 'missile' && (hRigMeta?.muzzleNodes?.slot3FireTime || 0) >= 0.22) {
           const actSpd3 = hRigMeta.actions?.shoot3?.speed || 1.2;
           hangarWindup = Math.max(0.04, (hRigMeta.muzzleNodes.slot3FireTime / actSpd3) - 0.02);
@@ -1840,6 +1965,7 @@ document.getElementById('choose-map-ruins')?.addEventListener('click', () => { s
 document.getElementById('choose-map-abaoaqu')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'abaoaqu'; modelLoader.ensureTheaterAssets('abaoaqu'); showFactionSelect(); });
 document.getElementById('choose-map-african_desert')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'african_desert'; modelLoader.ensureTheaterAssets('african_desert'); showFactionSelect(); });
 document.getElementById('choose-map-onogoro')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'onogoro'; modelLoader.ensureTheaterAssets('onogoro'); showFactionSelect(); });
+document.getElementById('choose-map-metropolis')?.addEventListener('click', () => { sfx.unlock(); state.mapId = 'metropolis'; showFactionSelect(); });
 document.getElementById('btn-open-settings').addEventListener('click', () => { sfx.unlock(); openTitleSettings(); });
 document.getElementById('btn-open-hangar').addEventListener('click', () => { sfx.unlock(); openHangar(); });
 document.getElementById('btn-faction-back').addEventListener('click', showMapSelect);
@@ -2311,6 +2437,7 @@ function spawnReinforcementUnit() {
   modelLoader.ensureHero(msType);
   const spawnZ = isSpaceMap() ? 12 : sampleStageTerrainZ(sx, sy);
   const unit = createEnemyMs(msType, sx, sy, spawnZ, state.wave, false);
+  if (!isSpaceMap()) resolveBuildingCollisions(unit, 16);
 
   destructibles.push(unit);
   addParticle({
@@ -2378,7 +2505,7 @@ function resetRun() {
   setCameraElevation(33);
   if (!inSpace) activateGroundTheater(activeMapCfg.id);
   else activateGroundTheater('ruins');
-  // Safe spawn: Space launches ahead of Flagship; Desert near south road; Onogoro on north Orb dock overlooking sea
+  // Safe spawn: Space launches ahead of Flagship; Desert near south road; Onogoro on north Orb dock; Metropolis at central crossroads!
   const spawnX = MAP_CX;
   const spawnY = inSpace
     ? 1095
@@ -2386,7 +2513,9 @@ function resetRun() {
       ? 560
       : activeMapCfg.id === 'african_desert'
         ? 1265
-        : (WORLD_H - 255);
+        : activeMapCfg.isMetropolis
+          ? 768
+          : (WORLD_H - 255);
   const spawnZ = inSpace ? 12 : 0;
   Object.assign(mech, {
     x: spawnX, y: spawnY, z: spawnZ, vx: 0, vy: 0, vz: 0,
@@ -2405,6 +2534,7 @@ function resetRun() {
     w4Ammo: 0, w4MaxAmmo: 0, w4ReloadTimer: 0, shoot4AnimTimer: 0,
     fatumActiveTimer: 0, fatumCooldown: 0, fatumMaxCd: 10.5,
     vulcanCooldown:0, vulcanBurstTimer:0, vulcanSide:1, salvoTime:0, airBlend:0, dashBlend:0, reverse:1, recoilR:0,
+    stealthTimer: 0, stealthMaxDur: 5.0, stealthLastX: 0, stealthLastY: 0,
     axeSwingTime: 0, axeComboStep: 0, axeCooldown: 0,
     meleeDashTimer: 0, meleeDashCooldown: 0, meleeDashTx: 0, meleeDashTy: 0, meleeDashStop: 16,
     hitstunTimer: 0, paralysisTimer: 0,
@@ -2585,6 +2715,25 @@ function resetRun() {
     for (const sh of spaceFleet) {
       if (!sh.isFriendly && sh.hp > 0) destructibles.push(sh);
     }
+  } else if (activeMapCfg.isMetropolis) {
+    // Daylight Harbor Metropolis: spawn initial vanguard & destructible true-scale street vehicles along wide avenues!
+    const mookCoords = [[768, 635], [768, 900], [600, 768], [936, 768], [416, 610], [1120, 610]];
+    destructibles = mookCoords.map(([mx, my], i) => {
+      const mId = pickInitialMookId(i);
+      modelLoader.ensureHero(mId);
+      return createEnemyMs(mId, mx, my, 0, 1, false);
+    });
+    const metroProps = [
+      ['bus', 660, 742, 0.0], ['carSlate', 715, 796, 0.04], ['truck', 852, 742, Math.PI],
+      ['carRust', 822, 800, 0.0], ['bus', 742, 470, Math.PI * 0.5], ['carSlate', 796, 1052, Math.PI * 0.5],
+      ['barrier', 698, 704, 0.0], ['fuel', 846, 708, 0.4], ['apc', 416, 748, 0.02], ['bus', 1120, 788, 0.0],
+      ['carSlate', 550, 746, 0.0], ['truck', 980, 790, Math.PI],
+    ];
+    for (const [kind, px, py, yaw] of metroProps) {
+      const prop = makeProp(kind, px, py, yaw);
+      prop.z = 0;
+      destructibles.push(prop);
+    }
   } else if (activeMapCfg.isDesert || activeMapCfg.hasWaterSlow) {
     const pb = getActivePlayableBounds();
     const activeThMap = getActiveCityMap();
@@ -2646,7 +2795,7 @@ function resetRun() {
       // Onogoro Island: 12 military dock cover props strictly on dry concrete/island ground
       const milTypes = ['ammoPallet', 'fuel', 'generator', 'crate', 'barrier'];
       for (let i = 0; i < 12; i++) {
-        const [px, py] = findClear(pb.minX + 45, pb.maxX - 45, 290, 1220, true);
+        const [px, py] = findClear(pb.minX + 45, pb.maxX - 45, 180, 1220, true);
         const prop = makeProp(milTypes[i % milTypes.length], px, py, Math.random() * Math.PI * 2);
         prop.z = 0;
         destructibles.push(prop);
@@ -3282,7 +3431,7 @@ function spawnMetalSlugExplosion(x, y, z, big = true) {
   }
 }
 
-function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle = 0, dmgKind = 'primary', isCrit = false) {
+function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle = 0, dmgKind = 'primary', isCrit = false, isRivalAttack = false) {
   if (t.hp <= 0) return;
   let finalDmg = dmg;
   let deflected = false;
@@ -3292,6 +3441,10 @@ function damageTarget(t, dmg, impactX, impactY, impactZ, knockback = 0, kbAngle 
     deflected = true;
   }
   if ((t.armorBreakTimer || 0) > 0) {
+    finalDmg = Math.round(finalDmg * 1.30);
+  }
+  // Mirage Colloid stealth buff: +30% outgoing player damage while cloaked!
+  if (!isRivalAttack && t.isEnemy && (mech.stealthTimer || 0) > 0) {
     finalDmg = Math.round(finalDmg * 1.30);
   }
   t.hp -= finalDmg;
@@ -3624,10 +3777,11 @@ function getHeatRodOrigin(caster, isPlayer) {
 }
 
 function fireHeatRod(caster, isPlayer, tx, ty, tz) {
-  const isAnchor = isPlayer && !!getActiveUnit().builtin3?.anchor;
+  const b3 = isPlayer ? getActiveUnit().builtin3 : PLAYABLE_UNITS[caster.type]?.builtin3;
+  const isAnchor = !!b3?.anchor;
   if (isPlayer) {
     if (state.paused || mech.whipCooldown > 0 || mech.hitstunTimer > 0 || mech.paralysisTimer > 0) return;
-    mech.whipMaxCd = BASE_WHIP_CD * mech.missileCdMult;
+    mech.whipMaxCd = (b3?.cd || BASE_WHIP_CD) * mech.missileCdMult;
     mech.whipCooldown = mech.whipMaxCd;
     mech.whipTime = 0.56;
     mech.axeSwingTime = 0;
@@ -3658,6 +3812,7 @@ function fireHeatRod(caster, isPlayer, tx, ty, tz) {
     caster,
     aim,
     isAnchor,
+    whipDmg: b3?.dmg || 85,
     originX: ox, originY: oy, originZ: oz,
     tipX: ox, tipY: oy, tipZ: oz,
     targetX: tx, targetY: ty, targetZ: tz,
@@ -3762,6 +3917,8 @@ function damagePlayer(dmg, ix, iy, iz) {
   let scaledDmg = dmg * waveDmgMult;
   // Melee Swing Hyper-Armor: 40% damage reduction while actively slashing!
   if (mech.axeSwingTime > 0) scaledDmg *= 0.60;
+  // Mirage Colloid fragility penalty: +30% incoming damage while cloaked!
+  if ((mech.stealthTimer || 0) > 0) scaledDmg *= 1.30;
   // Keep fractional AP so armor works equally well against small rapid hits.
   mech.ap = Math.max(0, Math.round(mech.ap*100 - scaledDmg*(100-getActiveUnit().armorPct))/100);
   mech.hitFlash = 0.42;
@@ -3785,6 +3942,7 @@ function damagePlayer(dmg, ix, iy, iz) {
     state.mouseDownL = false;
     state.mouseDownR = false;
     mech.vulcanBurstTimer = 0;
+    mech.stealthTimer = 0;
     mech.hitFlash = 1.0;
     state.hitstop = 0.08;
     state.shake = 12.5;
@@ -4345,11 +4503,15 @@ bindTouchBtn(tbtnW3, () => {
         ? (mech.rushCooldown <= 0.01)
         : (bw3 === 'funnel'
           ? (mech.funnelActiveTimer <= 0 && activeFunnels.length === 0 && mech.funnelCooldown <= 0.01)
-          : (mech.specialAmmo > 0 && mech.twinBazReloadTimer <= 0)));
+          : (bw3 === 'vulcan'
+            ? (mech.vulcanBurstTimer <= 0 && mech.twinBazReloadTimer <= 0)
+            : (mech.specialAmmo > 0 && mech.twinBazReloadTimer <= 0))));
     if (ready) {
-      mech.weapon = 3;
-      state.touchFire3 = true;
+      if (bw3 !== 'vulcan') mech.weapon = 3;
+      state.touchFire3 = (bw3 !== 'vulcan');
       fireSpecialWeapon();
+    } else if (bw3 === 'vulcan' && mech.vulcanBurstTimer > 0) {
+      // Already firing auto-burst; ignore repeat press without CD banner spam
     } else {
       const rem = bw3 === 'whip' ? mech.whipCooldown : (bw3 === 'rush' ? mech.rushCooldown : (bw3 === 'funnel' ? (mech.funnelActiveTimer > 0 ? mech.funnelActiveTimer : mech.funnelCooldown) : mech.twinBazReloadTimer));
       state.waveBannerTimer = 1.1;
@@ -4446,6 +4608,14 @@ function updateTouchButtonsUi() {
       } else {
         ready = activeFunnels.length === 0 && mech.funnelCooldown <= 0.01;
         subTxt = ready ? '' : `${mech.funnelCooldown.toFixed(1)}s`;
+      }
+    } else if (bw3Ui === 'vulcan') {
+      if (mech.vulcanBurstTimer > 0.01) {
+        ready = true;
+        subTxt = `${mech.vulcanBurstTimer.toFixed(1)}s`;
+      } else {
+        ready = mech.twinBazReloadTimer <= 0.01;
+        subTxt = ready ? 'AUTO' : `${mech.twinBazReloadTimer.toFixed(1)}s`;
       }
     } else {
       ready = mech.specialAmmo > 0 && mech.twinBazReloadTimer <= 0;
@@ -4608,6 +4778,9 @@ function playerMotion(salvo=false) {
     funnelsDeployed: (mech.funnelActiveTimer || 0) > 0 || activeFunnels.length > 0,
     fatumDeployed: Boolean(activeFatum),
     shootSeq: mech.shootSeq || 0,
+    rigTint: ((mech.stealthTimer || 0) > 0 && (mech.stealthTimer > 0.8 || (Math.floor(state.time * 16) % 2 === 0)))
+      ? [0.50, 0.86, 1.0, -2.0]
+      : null,
     live:true,template:weapon===1&&getActiveUnit().beam?(mech.beamReady>0?2:1):undefined,
     spray:state.unitId==='ref_gm79',
     launcher:salvo,recoil:mech.recoilR,whip:mech.whipTime>0?1:0,
@@ -4976,39 +5149,97 @@ function triggerAutoSubBurst() {
   else if (u.tripleGunSub) fireGoufTripleGun();
 }
 
+let lastInterceptTextTime = -99;
+
+function getHeadVulcanMuzzles(ent, aimYaw, unitId, isPlayer = false) {
+  if (isPlayer) {
+    const head = heroModels[unitId]?.inspection && combatPose(heroModels, unitId, playerMotion()).joints?.head;
+    if (head && head.p && head.r) {
+      const offL = transformVec3(head.r, -1.85, 1.8, 2.2);
+      const offR = transformVec3(head.r,  1.85, 1.8, 2.2);
+      const lx = head.p[0] + offL.x, ly = head.p[1] + offL.y, lz = head.p[2] + offL.z;
+      const rx = head.p[0] + offR.x, ry = head.p[1] + offR.y, rz = head.p[2] + offR.z;
+      if (Number.isFinite(lx) && Number.isFinite(ly) && Number.isFinite(lz) && Number.isFinite(rx) && Number.isFinite(ry) && Number.isFinite(rz)) {
+        return [[lx, ly, lz], [rx, ry, rz]];
+      }
+    }
+  }
+  const perpX = -Math.sin(aimYaw), perpY = Math.cos(aimYaw);
+  const fwd = 5.5, lat = 3.4;
+  const hz = (ent.z || 0) + (ent.height ? Math.min(26, ent.height * 0.78) : 23.5);
+  const cx = ent.x + Math.cos(aimYaw) * fwd;
+  const cy = ent.y + Math.sin(aimYaw) * fwd;
+  return [
+    [cx + perpX * lat, cy + perpY * lat, hz],
+    [cx - perpX * lat, cy - perpY * lat, hz],
+  ];
+}
+
+function findIncomingMissileForCiws(x, y, maxDist = 240) {
+  let best = null;
+  let bestD = maxDist;
+  for (let k = 0; k < projectiles.length; k++) {
+    const ep = projectiles[k];
+    if (!ep.friendly && ep.type === 'missile' && ep.life > 0 && !ep.intercepted) {
+      const md = Math.hypot(ep.x - x, ep.y - y);
+      if (md < bestD) { bestD = md; best = ep; }
+    }
+  }
+  return best;
+}
+
+function interceptEnemyMissile(ep, hitX, hitY, hitZ) {
+  if (!ep || ep.intercepted) return;
+  ep.intercepted = true;
+  ep.life = 0;
+  addFlashLight(hitX, hitY, hitZ, 1.0, 0.85, 0.35, 38, 1.5, 0.08);
+  addParticle({
+    x: hitX, y: hitY, z: hitZ, vx: 0, vy: 0, vz: 6,
+    size: 11, growRate: 14, sprite: 8, animStart: 8, animFrames: 8,
+    age: 0, life: 0.28, r: 1.0, g: 0.88, b: 0.52, alpha: 0.9,
+  });
+  for (let si = 0; si < 6; si++) {
+    const sa = Math.random() * Math.PI * 2;
+    const sp = 35 + Math.random() * 55;
+    addParticle({
+      x: hitX, y: hitY, z: hitZ,
+      vx: Math.cos(sa) * sp, vy: Math.sin(sa) * sp, vz: 18 + Math.random() * 38,
+      gravity: 160, size: 3.4 + Math.random() * 1.4, scaleY: 0.65,
+      sprite: 18, rot: sa, age: 0, life: 0.22 + Math.random() * 0.14,
+      r: 1.0, g: 0.86, b: 0.28, alpha: 1, emissive: true,
+    });
+  }
+  if (state.time - lastInterceptTextTime >= 0.45) {
+    lastInterceptTextTime = state.time;
+    addFloatingText(hitX, hitY, hitZ + 8, 'INTERCEPT', '#fde047', 0.78, 0.55);
+  }
+}
+
 function fireVulcan() {
   if (mech.vulcanCooldown > 0) return;
   mech.vulcanCooldown = 0.075;
-  mech.vulcanSide *= -1;
-  const head = heroModels[state.unitId]?.inspection && combatPose(heroModels, state.unitId, playerMotion()).joints.head;
-  const offset = head && transformVec3(head.r, 1.65 * mech.vulcanSide, 1.6, 2.85);
-  const x = head ? head.p[0] + offset.x : mech.x, y = head ? head.p[1] + offset.y : mech.y, z = head ? head.p[2] + offset.z : mech.z + 40;
+  const muzzles = getHeadVulcanMuzzles(mech, mech.aimYaw, state.unitId, true);
+  const cx = (muzzles[0][0] + muzzles[1][0]) * 0.5;
+  const cy = (muzzles[0][1] + muzzles[1][1]) * 0.5;
 
-  // Canon Head-Vulcan CIWS: auto-intercept incoming enemy missiles within 210 units!
-  let interceptProj = null;
-  let bestMD = 210;
-  for (let k = 0; k < projectiles.length; k++) {
-    const ep = projectiles[k];
-    if (!ep.friendly && ep.type === 'missile') {
-      const md = Math.hypot(ep.x - x, ep.y - y);
-      if (md < bestMD) { bestMD = md; interceptProj = ep; }
-    }
-  }
+  // Canon Head-Vulcan CIWS: auto-intercept incoming enemy missiles within 240 units!
+  const interceptProj = findIncomingMissileForCiws(cx, cy, 240);
   if (interceptProj) {
-    const yaw = Math.atan2(interceptProj.y - y, interceptProj.x - x);
-    const dx = interceptProj.x - x, dy = interceptProj.y - y, dz = interceptProj.z - z;
-    const speed = 560 / Math.max(1, Math.hypot(dx, dy, dz));
-    const flat = Math.hypot(dx, dy) * speed;
-    projectiles.push({
-      type: 'bullet', friendly: true, vulcan: true, dmgKind: 'sub', x, y, z,
-      vx: flat * Math.cos(yaw), vy: flat * Math.sin(yaw), vz: dz * speed,
-      damage: Math.round(10 * mech.specialDmgMult), age: 0, life: 0.45,
-    });
-    // Shoot down the missile cleanly!
-    interceptProj.life = 0;
-    spawnMetalSlugExplosion(interceptProj.x, interceptProj.y, interceptProj.z, false);
-    addParticle({ x, y, z, vx: 0, vy: 0, vz: 0, size: 10.5, sprite: 16, rot: yaw, age: 0, life: 0.05, r: 1.0, g: 0.94, b: 0.12, alpha: 1, emissive: true });
-    addFlashLight(x, y, z, 1.0, 0.90, 0.10, 42, 1.25, 0.045);
+    const distM = Math.hypot(interceptProj.x - cx, interceptProj.y - cy);
+    for (const [ox, oy, oz] of muzzles) {
+      const dx = interceptProj.x - ox, dy = interceptProj.y - oy, dz = interceptProj.z - oz;
+      const inv = 620 / Math.max(1, Math.hypot(dx, dy, dz));
+      const yaw = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.02;
+      const flat = Math.hypot(dx, dy) * inv;
+      projectiles.push({
+        type: 'bullet', friendly: true, vulcan: true, dmgKind: 'sub', x: ox, y: oy, z: oz,
+        vx: flat * Math.cos(yaw), vy: flat * Math.sin(yaw), vz: dz * inv,
+        damage: Math.round(10 * mech.specialDmgMult), age: 0, life: 0.5,
+      });
+      addParticle({ x: ox, y: oy, z: oz, vx: 0, vy: 0, vz: 0, size: 5.2, sprite: 16, rot: yaw, age: 0, life: 0.04, r: 1.0, g: 0.94, b: 0.22, alpha: 1, emissive: true });
+    }
+    if (distM < 95) interceptEnemyMissile(interceptProj, interceptProj.x, interceptProj.y, interceptProj.z);
+    addFlashLight(cx, cy, muzzles[0][2], 1.0, 0.90, 0.14, 24, 0.75, 0.045);
     sfx.playAutocannon(true);
     return;
   }
@@ -5018,21 +5249,80 @@ function fireVulcan() {
   let ty = target ? target.y : state.mouseGroundY;
   const tz = target ? (target.z + target.height * 0.5) : (state.mouseGroundZ + 4);
   if (target && target.isEnemy) {
-    const leadT = clamp(Math.hypot(tx - x, ty - y) / 540, 0, 0.35);
+    const leadT = clamp(Math.hypot(tx - cx, ty - cy) / 620, 0, 0.35);
     tx += (target.vx || 0) * leadT * 0.65;
     ty += (target.vy || 0) * leadT * 0.65;
   }
-  const dx = tx - x, dy = ty - y, dz = tz - z;
-  const yaw = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.042;
-  const speed = 540 / Math.max(1, Math.hypot(dx, dy, dz));
-  const flat = Math.hypot(dx, dy) * speed;
-  projectiles.push({
-    type: 'bullet', friendly: true, vulcan: true, dmgKind: 'sub', x, y, z,
-    vx: flat * Math.cos(yaw), vy: flat * Math.sin(yaw), vz: dz * speed,
-    damage: Math.round(10 * mech.specialDmgMult), age: 0, life: 0.9,
-  });
-  addParticle({ x, y, z, vx: 0, vy: 0, vz: 0, size: 10.5, sprite: 16, rot: yaw, age: 0, life: 0.05, r: 1.0, g: 0.94, b: 0.12, alpha: 1, emissive: true });
-  addFlashLight(x, y, z, 1.0, 0.90, 0.10, 42, 1.25, 0.045);
+  for (const [ox, oy, oz] of muzzles) {
+    const dx = tx - ox, dy = ty - oy, dz = tz - oz;
+    const yaw = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.036;
+    const speed = 620 / Math.max(1, Math.hypot(dx, dy, dz));
+    const flat = Math.hypot(dx, dy) * speed;
+    projectiles.push({
+      type: 'bullet', friendly: true, vulcan: true, dmgKind: 'sub', x: ox, y: oy, z: oz,
+      vx: flat * Math.cos(yaw), vy: flat * Math.sin(yaw), vz: dz * speed,
+      damage: Math.round(10 * mech.specialDmgMult), age: 0, life: 0.78,
+    });
+    addParticle({ x: ox, y: oy, z: oz, vx: 0, vy: 0, vz: 0, size: 5.2, sprite: 16, rot: yaw, age: 0, life: 0.04, r: 1.0, g: 0.94, b: 0.22, alpha: 1, emissive: true });
+  }
+  addFlashLight(cx, cy, muzzles[0][2], 1.0, 0.90, 0.14, 24, 0.75, 0.045);
+  sfx.playAutocannon(true);
+}
+
+function fireBuiltinVulcanTick(unit) {
+  if (mech.vulcanCooldown > 0) return;
+  const b3 = unit?.builtin3;
+  if (!b3 || b3.weapon !== 'vulcan') return;
+  mech.vulcanCooldown = b3.burstInterval || 0.082;
+  const vSpd = b3.speed || 680;
+  const muzzles = b3.headTwin
+    ? getHeadVulcanMuzzles(mech, mech.aimYaw, unit.id, true)
+    : [currentMuzzles(3)[0]];
+  const cx = muzzles.reduce((a, m) => a + m[0], 0) / muzzles.length;
+  const cy = muzzles.reduce((a, m) => a + m[1], 0) / muzzles.length;
+  const cz = muzzles.reduce((a, m) => a + m[2], 0) / muzzles.length;
+
+  // Priority 1: CIWS auto-intercept incoming enemy homing missiles!
+  const interceptProj = findIncomingMissileForCiws(mech.x, mech.y, 245);
+  let tx, ty, tz;
+  if (interceptProj) {
+    const md = Math.hypot(interceptProj.x - mech.x, interceptProj.y - mech.y);
+    const leadT = clamp(md / vSpd, 0, 0.28);
+    tx = interceptProj.x + (interceptProj.vx || 0) * leadT * 0.55;
+    ty = interceptProj.y + (interceptProj.vy || 0) * leadT * 0.55;
+    tz = interceptProj.z + (interceptProj.vz || 0) * leadT * 0.35;
+    if (md < 95) interceptEnemyMissile(interceptProj, interceptProj.x, interceptProj.y, interceptProj.z);
+  } else {
+    const target = (state.lockedTarget && state.lockedTarget.hp > 0) ? state.lockedTarget : null;
+    tx = target ? target.x : state.mouseGroundX;
+    ty = target ? target.y : state.mouseGroundY;
+    tz = target ? (target.z + target.height * 0.48) : (state.mouseGroundZ + 6);
+    if (target && target.isEnemy) {
+      const leadT = clamp(Math.hypot(tx - cx, ty - cy) / vSpd, 0, 0.35);
+      tx += (target.vx || 0) * leadT * 0.7;
+      ty += (target.vy || 0) * leadT * 0.7;
+    }
+  }
+  const dmg = Math.round((b3.dmg || 14) * mech.specialDmgMult);
+  const spread = b3.headTwin ? 0.032 : 0.048;
+  for (let mi = 0; mi < muzzles.length; mi++) {
+    const [ox, oy, oz] = muzzles[mi];
+    const dx = tx - ox, dy = ty - oy, dz = tz - oz;
+    const yaw = Math.atan2(dy, dx) + (Math.random() - 0.5) * spread;
+    const inv = vSpd / Math.max(1, Math.hypot(dx, dy, dz));
+    const flat = Math.hypot(dx, dy) * inv;
+    projectiles.push({
+      type: 'bullet', vulcan: true, friendly: true, dmgKind: 'heavy',
+      x: ox, y: oy, z: oz,
+      vx: flat * Math.cos(yaw), vy: flat * Math.sin(yaw), vz: clamp(dz * inv, -220, 220),
+      damage: dmg, age: 0, life: 0.72, lit: (mi === 0),
+    });
+    addParticle({
+      x: ox, y: oy, z: oz, vx: 0, vy: 0, vz: 0, size: 5.0, sprite: 16,
+      rot: yaw, age: 0, life: 0.04, r: 1.0, g: 0.92, b: 0.35, alpha: 1, emissive: true,
+    });
+  }
+  addFlashLight(cx, cy, cz, 1.0, 0.90, 0.16, 22, 0.65, 0.04);
   sfx.playAutocannon(true);
 }
 
@@ -5361,7 +5651,7 @@ function fireWeapon4() {
   const tz = state.lockedTarget ? (state.lockedTarget.z + state.lockedTarget.height * 0.48) : (state.mouseGroundZ + 6);
   const aim = Math.atan2(ty - mech.y, tx - mech.x);
   mech.aimYaw = aim;
-  mech.shoot4AnimTimer = (unit.id === 'O15019' ? 0.92 : 0.72);
+  mech.shoot4AnimTimer = (unit.id === 'O15019' || unit.id === 'O15110') ? 0.92 : 0.72;
   mech.shootSeq = (mech.shootSeq || 0) + 1;
   mech.w4Ammo--;
   if (mech.w4Ammo <= 0) {
@@ -5426,6 +5716,21 @@ function fireSpecialWeapon() {
     state.waveBannerText = '龍騎兵部署中，無法齊射';
     return;
   }
+  if (b3.weapon === 'vulcan') {
+    if (mech.vulcanBurstTimer > 0 || mech.twinBazReloadTimer > 0) return;
+    if (!b3.headTwin) {
+      const fireDur = b3.duration || 1.02;
+      mech.shoot3AnimTimer = fireDur + 0.30;
+      mech.shootSeq = (mech.shootSeq || 0) + 1;
+      mech.vulcanBurstTimer = fireDur + 0.14;
+      mech.vulcanCooldown = 0.14;
+    } else {
+      mech.vulcanBurstTimer = b3.duration || 2.8;
+      mech.vulcanCooldown = 0;
+      fireBuiltinVulcanTick(unit);
+    }
+    return;
+  }
   if (mech.specialCooldown > 0 || !mech.specialWeapon || mech.specialAmmo <= 0) return;
   if (mech.twinBazReloadTimer > 0) return;
 
@@ -5456,6 +5761,20 @@ function fireSpecialWeapon() {
 
   mech.specialAmmo--;
   mech.recoilR = 1.4;
+  if ((b3.stealthDur || 0) > 0) {
+    mech.stealthTimer = b3.stealthDur;
+    mech.stealthMaxDur = b3.stealthDur;
+    mech.stealthLastX = mech.x;
+    mech.stealthLastY = mech.y;
+    addFlashLight(mech.x, mech.y, mech.z + 20, 0.55, 0.88, 1.0, 95, 2.4, 0.22);
+    addParticle({
+      x: mech.x, y: mech.y, z: mech.z + 18, vx: 0, vy: 0, vz: 6,
+      size: 20, growRate: 64, sprite: 20, age: 0, life: 0.28,
+      r: 0.52, g: 0.88, b: 1.0, alpha: 0.85, emissive: true,
+    });
+    addFloatingText(mech.x, mech.y, mech.z + 34, `MIRAGE COLLOID ${b3.stealthDur.toFixed(1)}s`, '#67e8f9', 0.90, 0.90);
+    sfx.playQuickBoost();
+  }
 
   if (b3.weapon === 'salvo5') {
     mech.specialCooldown = 0.72;
@@ -5498,33 +5817,7 @@ function fireSpecialWeapon() {
       target: state.lockedTarget,
     });
   } else if (b3.weapon === 'vulcan') {
-    const burst = b3.burst || 6;
-    const tickDt = b3.burstInterval || 0.055;
-    const vSpd = b3.speed || 640;
-    mech.specialCooldown = Math.max(0.45, burst * tickDt * 0.6);
-    mech.shoot3AnimTimer = Math.max(0.65, burst * tickDt + 0.25);
-    for (let bi = 0; bi < burst; bi++) {
-      const fireTick = () => {
-        if (state.gameOver || state.mode !== 'playing') return;
-        const mNow = currentMuzzles();
-        const [ox, oy, oz] = mNow[bi % mNow.length] || [mx, my, mz];
-        const aNow = mech.aimYaw + (Math.random() - 0.5) * 0.04;
-        const vzNow = clamp((tz - oz) / Math.max(0.04, distXY / vSpd), -160, 160);
-        projectiles.push({
-          type: 'bullet', vulcan: true, friendly: true, dmgKind: 'heavy',
-          x: ox, y: oy, z: oz,
-          vx: Math.cos(aNow) * vSpd, vy: Math.sin(aNow) * vSpd, vz: vzNow,
-          damage: Math.round((b3.dmg || 52) * mech.specialDmgMult), age: 0, life: 0.72, lit: (bi % 2 === 0),
-        });
-        if (bi % 2 === 0) sfx.playAutocannon(true);
-        addParticle({
-          x: ox, y: oy, z: oz, vx: 0, vy: 0, vz: 0, size: 7.5, sprite: 16,
-          rot: aNow, age: 0, life: 0.045, r: 1.0, g: 0.92, b: 0.45, alpha: 1, emissive: true,
-        });
-      };
-      if (bi === 0) fireTick();
-      else delayedBlasts.push({ delay: bi * tickDt, fn: fireTick });
-    }
+    // Handled above via hands-free auto-burst timer (no ammo deduction)
   } else if (isMissile) {
     mech.specialCooldown = 0.75;
     const count = b3.count || 6;
@@ -5618,6 +5911,24 @@ function fireSpecialWeapon() {
     });
     addFlashLight(mx, my, mz, 1.0, 0.22, 0.30, 150, 3.6, 0.18);
     addWindShockwave(mx, my, 102, 1.5, 280);
+  } else if (b3.beamBolt) {
+    mech.specialCooldown = 0.62;
+    const bSpd = b3.speed || 1320;
+    const bLen = b3.beamLength || 138;
+    const bWidth = b3.beamWidth || 1.55;
+    const bCol = b3.beamColor || [0.22, 1.0, 0.52];
+    const vz = clamp((tz - mz) / Math.max(0.03, distXY / bSpd), -280, 280);
+    projectiles.push({
+      type: 'bullet',
+      beam: { length: bLen, range: 740, speed: bSpd, width: bWidth, color: bCol },
+      friendly: true, dmgKind: 'heavy',
+      x: mx, y: my, z: mz,
+      vx: Math.cos(aim) * bSpd, vy: Math.sin(aim) * bSpd, vz,
+      damage: Math.round((b3.dmg || 265) * mech.specialDmgMult),
+      age: 0, life: (740 + bLen) / bSpd, lit: true,
+    });
+    sfx.playBeam(false);
+    addFlashLight(mx, my, mz, bCol[0], bCol[1], bCol[2], 65, 1.8, 0.09);
   } else if (b3.greenCannon) {
     mech.specialCooldown = 0.85;
     sfx.playBeamMagnum();
@@ -5999,6 +6310,9 @@ function executeMeleeStrikeHit() {
   const baseDmg = (isSlam ? 215 : 145) * (activeUnit.meleeMult || 1.0) * mech.axeDmgMult;
 
   // Melee Blade Cleave: slice incoming small enemy projectiles out of the air!
+  if (destrBldSys) {
+    splashDestructibleBuildings(destrBldSys, sx, sy, sz, reach + 16, baseDmg, 'melee', getBuildingDamageCallbacks());
+  }
   for (let pi = projectiles.length - 1; pi >= 0; pi--) {
     const ep = projectiles[pi];
     if (!ep.friendly && !ep.beam && Math.hypot(ep.x - sx, ep.y - sy) < reach + 20 && Math.abs(ep.z - sz) < 34) {
@@ -6075,7 +6389,11 @@ function executeMeleeStrikeHit() {
 // ======================== COLLISION HELPERS ========================
 function getFloorHeightAt(x, y, currentZ) {
   const baseZ = sampleStageTerrainZ(x, y);
-  return queryFloorHeightAt(getActiveStaticBuildings(), getActiveMap().hasBuildings, x, y, currentZ, baseZ);
+  let fz = queryFloorHeightAt(getActiveStaticBuildings(), getActiveMap().hasBuildings, x, y, currentZ, baseZ);
+  const dBlds = getActiveDestrBuildings();
+  if (dBlds) fz = getDestructibleBuildingFloorZ(dBlds, x, y, currentZ, fz);
+  if (onogoroShips) fz = getOnogoroShipFloorZ(onogoroShips, x, y, currentZ, fz);
+  return fz;
 }
 
 function getCursorSurface(sx, sy) {
@@ -6084,9 +6402,29 @@ function getCursorSurface(sx, sy) {
 
 function resolveBuildingCollisions(ent, radius) {
   resolveBuildings(getActiveStaticBuildings(), getActiveMap().hasBuildings, ent, radius);
+  const dBlds = getActiveDestrBuildings();
+  if (dBlds) resolveDestructibleBuildingCollisions(dBlds, ent, radius);
+  if (onogoroShips) resolveOnogoroShipCollisions(onogoroShips, ent, radius);
 }
 
 function hitBuilding(x, y, z) {
+  if (testHitBuilding(getActiveStaticBuildings(), getActiveMap().hasBuildings, x, y, z)) return true;
+  const dBlds = getActiveDestrBuildings();
+  return !!(dBlds && hitDestructibleBuilding(dBlds, x, y, z));
+}
+
+function hitAndDamageBuilding(x, y, z, dmg, dirX, dirY, kind, dirZ = 0) {
+  if (metropolisTraffic && hitTrafficVehicle(metropolisTraffic, x, y, z, kind === 'explosive' ? 16 : 9, getBuildingDamageCallbacks())) {
+    if (kind !== 'explosive') return true;
+  }
+  const dBlds = getActiveDestrBuildings();
+  if (dBlds) {
+    const bh = hitDestructibleBuilding(dBlds, x, y, z);
+    if (bh) {
+      carveBuildingImpact(destrBldSys, bh.building, x, y, z, dirX, dirY, dirZ, dmg, kind, getBuildingDamageCallbacks());
+      return true;
+    }
+  }
   return testHitBuilding(getActiveStaticBuildings(), getActiveMap().hasBuildings, x, y, z);
 }
 
@@ -6349,8 +6687,8 @@ function update(dt) {
           const vzFan = 8 + Math.sin(tDemo * 11.0 + hangarVulcanStep) * 24;
           const [rx, ry, rz] = toWV( m[0], m[1], m[2]);
           const [lx, ly, lz] = toWV(-m[0], m[1], m[2]);
-          spawnHangarShot(rx, ry, rz, ang + sweep + spread, 'vulcan_tracer', 390, { vz: vzFan, life: 0.44, size: 6.2 });
-          spawnHangarShot(lx, ly, lz, ang - sweep - spread, 'vulcan_tracer', 390, { vz: vzFan, life: 0.44, size: 6.2 });
+          spawnHangarShot(rx, ry, rz, ang + sweep + spread, 'vulcan_tracer', 390, { vz: vzFan, life: 0.44, size: 4.2 });
+          spawnHangarShot(lx, ly, lz, ang - sweep - spread, 'vulcan_tracer', 390, { vz: vzFan, life: 0.44, size: 4.2 });
           if (hangarVulcanStep % 2 === 0) sfx.playAutocannon(true);
           hangarVulcanStep++;
           hangarVulcanCd = 0.065;
@@ -6610,12 +6948,18 @@ function update(dt) {
               sfx.playBeam(false);
               hangarShotCd = 0.85;
             } else if (bw === 'vulcan') {
-              const origins = mList.length >= 2 ? [mList[hangarVulcanStep % mList.length]] : [[mx, my, mz]];
-              for (const [ox, oy, oz] of origins) {
-                spawnHangarShot(ox, oy, oz, ang + (Math.random() - 0.5) * 0.04, 'vulcan_tracer', uMeta.builtin3.speed || 560, { life: 0.45, size: 7.4 });
+              if (uMeta.builtin3.headTwin) {
+                const perpX = -Math.sin(ang), perpY = Math.cos(ang);
+                const hcx = MAP_CX + Math.cos(ang) * 5.5, hcy = MAP_CY + Math.sin(ang) * 5.5, hcz = 23.5;
+                spawnHangarShot(hcx + perpX * 3.4, hcy + perpY * 3.4, hcz, ang + (Math.random() - 0.5) * 0.03, 'vulcan_tracer', uMeta.builtin3.speed || 680, { life: 0.45, size: 4.6 });
+                spawnHangarShot(hcx - perpX * 3.4, hcy - perpY * 3.4, hcz, ang + (Math.random() - 0.5) * 0.03, 'vulcan_tracer', uMeta.builtin3.speed || 680, { life: 0.45, size: 4.6 });
+                hangarShotCd = uMeta.builtin3.burstInterval || 0.082;
+              } else {
+                const [ox, oy, oz] = mList[0] || [mx, my, mz];
+                spawnHangarShot(ox, oy, oz, ang + (Math.random() - 0.5) * 0.04, 'vulcan_tracer', uMeta.builtin3.speed || 740, { life: 0.45, size: 4.4 });
+                hangarShotCd = uMeta.builtin3.burstInterval || 0.055;
               }
               sfx.playAutocannon(true);
-              hangarShotCd = uMeta.builtin3.burstInterval || 0.075;
             } else if (bw === 'missile' && mList.length >= 4) {
               const pm = pickSdProjectileMesh(hItem.id, 'slot3', '1312');
               for (let k = 0; k < 6; k++) {
@@ -6641,6 +6985,16 @@ function update(dt) {
               });
               sfx.playBeamMagnum();
               hangarShotCd = 0.82;
+            } else if (uMeta.builtin3.beamBolt) {
+              spawnHangarShot(mx, my, mz, ang, 'beam', 760, {
+                length: uMeta.builtin3.beamLength || 138,
+                width: uMeta.builtin3.beamWidth || 1.55,
+                life: 0.45,
+                isZeonBeam: true, seedCannon: false,
+                colOut: 'rgba(42,255,128,0.44)', colIn: '#38ff84',
+              });
+              sfx.playBeam(false);
+              hangarShotCd = 0.65;
             } else if (uMeta.builtin3.greenCannon) {
               const origins = (uMeta.builtin3.twin || mList.length === 2)
                 ? (mList.length >= 2 ? [mList[0], mList[1]] : (() => {
@@ -7050,6 +7404,21 @@ function update(dt) {
   mech.whipCooldown = Math.max(0, mech.whipCooldown - dt);
   mech.whipTime = Math.max(0, mech.whipTime - dt);
   mech.rushCooldown = Math.max(0, (mech.rushCooldown || 0) - dt);
+  if ((mech.stealthTimer || 0) > 0) {
+    mech.stealthTimer = Math.max(0, mech.stealthTimer - dt);
+    if (Math.random() < 0.26) {
+      addParticle({
+        x: mech.x + (Math.random() - 0.5) * 18,
+        y: mech.y + (Math.random() - 0.5) * 18,
+        z: mech.z + 6 + Math.random() * 24,
+        vx: (Math.random() - 0.5) * 14,
+        vy: (Math.random() - 0.5) * 14,
+        vz: 12 + Math.random() * 14,
+        size: 3.4, sprite: 20, age: 0, life: 0.24,
+        r: 0.55, g: 0.90, b: 1.0, alpha: 0.65, emissive: true,
+      });
+    }
+  }
   funnelSfxCd = Math.max(0, funnelSfxCd - dt);
   if (activeFunnels.length === 0) {
     mech.funnelCooldown = Math.max(0, (mech.funnelCooldown || 0) - dt);
@@ -7732,9 +8101,12 @@ function update(dt) {
 
     let tgtX = mech.x, tgtY = mech.y, tgtZ = mech.z + 16;
     const distToPlayer = Math.hypot(mech.x - wb.x, mech.y - wb.y);
-    const playerValid = !state.dying && !state.gameOver && distToPlayer < 780;
+    const playerValid = !state.dying && !state.gameOver && (mech.stealthTimer || 0) <= 0 && distToPlayer < 780;
     if (!playerValid && goalShip) {
       tgtX = goalShip.x; tgtY = goalShip.y; tgtZ = goalShip.z + 18;
+    } else if (!playerValid) {
+      tgtX = mech.stealthLastX || wb.x;
+      tgtY = mech.stealthLastY || wb.y;
     }
 
     const inArena = wb.x > 120 && wb.x < WORLD_W - 120 && !state.waveClearing;
@@ -7746,7 +8118,7 @@ function update(dt) {
       };
       // A. Primary Artillery / Homing Missile Salvo
       wb.mainCd -= dt;
-      if (wb.mainCd <= 0) {
+      if (wb.mainCd <= 0 && (playerValid || goalShip)) {
         wb.deployTimer = Math.max(wb.deployTimer, 3.2);
         const aimA = Math.atan2(tgtY - wb.y, tgtX - wb.x);
         const targetIsPlayer = (tgtX === mech.x && tgtY === mech.y);
@@ -8033,12 +8405,17 @@ function update(dt) {
   if (mech.vulcanBurstTimer > 0) {
     mech.vulcanBurstTimer = Math.max(0, mech.vulcanBurstTimer - dt);
     if (!playerIncap) {
-      if (activeUnit.vulcan) fireVulcan();
+      if (activeUnit.builtin3?.weapon === 'vulcan') fireBuiltinVulcanTick(activeUnit);
+      else if (activeUnit.vulcan) fireVulcan();
       else if (activeUnit.tripleGunSub) fireGoufTripleGun();
     }
     if (mech.vulcanBurstTimer <= 0) {
-      mech.missileMaxCd = 2.5 * mech.missileCdMult;
-      mech.missileCooldown = mech.missileMaxCd;
+      if (activeUnit.builtin3?.weapon === 'vulcan') {
+        mech.twinBazReloadTimer = Math.max(2.0, (activeUnit.builtin3.cd || 3.5) * mech.missileCdMult);
+      } else {
+        mech.missileMaxCd = 2.5 * mech.missileCdMult;
+        mech.missileCooldown = mech.missileMaxCd;
+      }
     }
   }
   if (activeUnit.beam && mech.weapon===1) {
@@ -8136,11 +8513,13 @@ function update(dt) {
       }
     }
     t.currentTarget = rivalTarget;
+    const playerCloaked = (mech.stealthTimer || 0) > 0;
+    const blindToPlayer = playerCloaked && !rivalTarget;
     const focusWB = false;
-    const tgtX = rivalTarget ? rivalTarget.x : mech.x;
-    const tgtY = rivalTarget ? rivalTarget.y : mech.y;
-    const tgtVx = rivalTarget ? (rivalTarget.vx || 0) : mech.vx;
-    const tgtVy = rivalTarget ? (rivalTarget.vy || 0) : mech.vy;
+    const tgtX = rivalTarget ? rivalTarget.x : (playerCloaked ? (mech.stealthLastX || t.x) : mech.x);
+    const tgtY = rivalTarget ? rivalTarget.y : (playerCloaked ? (mech.stealthLastY || t.y) : mech.y);
+    const tgtVx = rivalTarget ? (rivalTarget.vx || 0) : (playerCloaked ? 0 : mech.vx);
+    const tgtVy = rivalTarget ? (rivalTarget.vy || 0) : (playerCloaked ? 0 : mech.vy);
     t.targetZ = rivalTarget ? (rivalTarget.z || 0) : mech.z;
     const dxP = tgtX - t.x, dyP = tgtY - t.y;
     const distP = Math.hypot(dxP, dyP) || 1;
@@ -8252,7 +8631,7 @@ function update(dt) {
           sfx.playPlasmaBlade();
           if (distP < 92) {
             if (t.currentTarget && t.currentTarget.hp > 0) {
-              damageTarget(t.currentTarget, [22, 26, 30][t.slashStep], t.currentTarget.x, t.currentTarget.y, (t.currentTarget.z || 0) + 18, 95, t.aimYaw, 'melee');
+              damageTarget(t.currentTarget, [22, 26, 30][t.slashStep], t.currentTarget.x, t.currentTarget.y, (t.currentTarget.z || 0) + 18, 95, t.aimYaw, 'melee', false, true);
             } else {
               damagePlayer([12,14,16][t.slashStep], mech.x, mech.y, mech.z + 18);
               applyMeleeHitstun(mech, true);
@@ -8268,7 +8647,7 @@ function update(dt) {
 
       const eMeta = PLAYABLE_UNITS[t.type?.replace(/^boss_/, '')];
       t.fireCd -= dt;
-      if (t.fireCd <= 0 && distP < 420 && !(t.slashTime > 0)) {
+      if (!blindToPlayer && t.fireCd <= 0 && distP < 420 && !(t.slashTime > 0)) {
         const isRapidMg = !eMeta?.beam && !eMeta?.railgunPrimary && !eMeta?.boomerangPrimary && !eMeta?.missilePrimary && !eMeta?.shotgunPellets && !eMeta?.explosivePrimary;
         t.fireCd = isRapidMg
           ? (t.isMegaBoss ? 1.15 : (t.isBoss ? 1.45 : 1.85)) + Math.random() * 0.65
@@ -8386,7 +8765,7 @@ function update(dt) {
       if (t.isBoss) {
         t.cannonTime = Math.max(0, (t.cannonTime || 0) - dt);
         t.heavyCd -= dt;
-        if (t.heavyCd <= 0 && distP < 440) {
+        if (!blindToPlayer && t.heavyCd <= 0 && distP < 440) {
           const livingB = Math.max(1, state.activeBosses.length);
           const bossTempo = clamp((1.0 - Math.max(0, (t.bossEncNum || 1) - 4) * 0.03) * (1 + (livingB - 1) * 0.28), 0.78, 1.9);
           t.heavyCd = (t.isMegaBoss ? (2.8 + Math.random() * 1.0) : (3.4 + Math.random() * 1.2)) * bossTempo;
@@ -8455,6 +8834,19 @@ function update(dt) {
             addWindShockwave(t.x, t.y, 102, 1.7, 260);
             addFlashLight(fx, fy, fz + 8, 1.0, 0.40, 0.68, 95, 2.2, 0.16);
             sfx.playQuickBoost();
+            sfx.playBeam(false);
+          } else if (b3?.beamBolt) {
+            t.cannonTime = 0.52; t.gatlingRecoil = 1.0;
+            const bc = b3.beamColor || [0.22, 1.0, 0.52];
+            const spd = 660;
+            projectiles.push({
+              ...sTag, type: 'enemy_beam', friendly: false, damage: 22,
+              beam: { length: b3.beamLength || 138, range: 640, speed: spd, width: b3.beamWidth || 1.55, color: bc },
+              x: fx, y: fy, z: fz,
+              vx: Math.cos(t.aimYaw) * spd, vy: Math.sin(t.aimYaw) * spd, vz: dzHeavy(spd),
+              age: 0, life: 1.15,
+            });
+            addFlashLight(fx, fy, fz, bc[0], bc[1], bc[2], 70, 1.8, 0.12);
             sfx.playBeam(false);
           } else if (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam || b2?.seedCannon || b2?.greenCannon) {
             const cSpec = (b3?.seedCannon || b3?.greenCannon || b3?.homingBeam) ? b3 : b2;
@@ -8553,17 +8945,28 @@ function update(dt) {
             addFlashLight(fx, fy, fz + 3, 1.0, 0.72, 0.30, 96, 2.5, 0.14);
             sfx.playMetalSlugExplosion(false);
           } else if (b3?.weapon === 'vulcan') {
-            for (let v = 0; v < 6; v++) {
-              const va = t.aimYaw + (v - 2.5) * 0.055;
-              const vSpd = 415;
-              projectiles.push({
-                ...sTag, type: 'vulcan', friendly: false, vulcan: true, damage: 9,
-                x: t.x + Math.cos(va) * 14, y: t.y + Math.sin(va) * 14, z: t.z + 30,
-                vx: Math.cos(va) * vSpd, vy: Math.sin(va) * vSpd, vz: dzHeavy(vSpd),
-                age: 0, life: 0.9,
-              });
+            const vSpd = 460;
+            const enemyHeadTwin = !!b3.headTwin;
+            const enemyTick = () => {
+              if (t.hp <= 0 || state.gameOver || state.mode !== 'playing') return;
+              const mList = enemyHeadTwin
+                ? getHeadVulcanMuzzles(t, t.aimYaw, t.type, false)
+                : [[t.x + Math.cos(t.aimYaw) * 14, t.y + Math.sin(t.aimYaw) * 14, t.z + 20]];
+              for (const [ox, oy, oz] of mList) {
+                const va = t.aimYaw + (Math.random() - 0.5) * 0.06;
+                projectiles.push({
+                  ...sTag, type: 'bullet', friendly: false, vulcan: true, damage: 7,
+                  x: ox, y: oy, z: oz,
+                  vx: Math.cos(va) * vSpd, vy: Math.sin(va) * vSpd, vz: dzHeavy(vSpd),
+                  age: 0, life: 0.85,
+                });
+              }
+              sfx.playAutocannon(true);
+            };
+            for (let v = 0; v < 4; v++) {
+              if (v === 0) enemyTick();
+              else delayedBlasts.push({ delay: v * 0.075, fn: enemyTick });
             }
-            sfx.playAutocannon(true);
           }
         }
       }
@@ -8596,7 +8999,7 @@ function update(dt) {
       t.turretYaw = lerpAngle(t.turretYaw, aimA, Math.min(1, dt * (isPod ? 4.8 : 3.2)));
 
       t.fireCd -= dt;
-      if (t.fireCd <= 0 && distP < 380) {
+      if (!blindToPlayer && t.fireCd <= 0 && distP < 380) {
         const spd = isPod ? 275 : 248;
         if (t.type === 'ball') {
           // RB-79 Ball: Top 180mm Low-Recoil Cannon Shell!
@@ -8706,7 +9109,7 @@ function update(dt) {
         w.pullGoalX = clamp(c.x + Math.cos(angFromCaster) * stopD, 185, WORLD_W - 185);
         w.pullGoalY = clamp(c.y + Math.sin(angFromCaster) * stopD, 185, WORLD_H - 185);
         if (w.friendly) {
-          damageTarget(caught, Math.round(85 * Math.max(mech.axeDmgMult, mech.specialDmgMult)), caught.x, caught.y, (caught.z || 0) + 16, 0, w.aim, 'heavy');
+          damageTarget(caught, Math.round((w.whipDmg || 85) * Math.max(mech.axeDmgMult, mech.specialDmgMult)), caught.x, caught.y, (caught.z || 0) + 16, 0, w.aim, 'heavy');
           if (caught.hp > 0) applyParalysis(caught, false, WHIP_PARALYSIS_DUR);
         } else {
           damagePlayer(18, mech.x, mech.y, mech.z + 18);
@@ -8769,6 +9172,22 @@ function update(dt) {
       } else if (p.targetPlayer === false && Number.isFinite(p.targetX)) {
         gx = p.targetX; gy = p.targetY; gz = p.targetZ || 20;
       } else {
+        if ((mech.stealthTimer || 0) > 0) p.lostLock = true;
+        if (p.lostLock) {
+          // Mirage Colloid broke missile lock: fly dumb/straight along current vector!
+          p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+          if (Math.hypot(p.x - mech.x, p.y - mech.y) < 15 && Math.abs(p.z - (mech.z + 18)) < 22) {
+            damagePlayer(p.damage || 18, p.x, p.y, p.z);
+            spawnMetalSlugExplosion(p.x, p.y, p.z, false);
+            swapRemoveAt(projectiles, i);
+            continue;
+          }
+          if (p.z <= 0 || hitBuilding(p.x, p.y, p.z)) {
+            spawnMetalSlugExplosion(p.x, p.y, p.z, false);
+            swapRemoveAt(projectiles, i);
+          }
+          continue;
+        }
         gx = mech.x; gy = mech.y; gz = mech.z + 20;
       }
       const dx = gx - p.x, dy = gy - p.y, dz = gz - p.z;
@@ -8945,6 +9364,22 @@ function update(dt) {
         }
         if(p.z<=0||hitBuilding(p.x,p.y,p.z))break;
         if(p.friendly){
+          if (p.vulcan) {
+            let intercepted = false;
+            for (let m = 0; m < projectiles.length; m++) {
+              const ep = projectiles[m];
+              if (!ep.friendly && ep.type === 'missile' && ep.life > 0 && !ep.intercepted) {
+                const mdx = p.x - ep.x, mdy = p.y - ep.y;
+                if (mdx * mdx + mdy * mdy < 20 * 20 && Math.abs(p.z - ep.z) < 28) {
+                  interceptEnemyMissile(ep, ep.x, ep.y, ep.z);
+                  reachedGoal = true;
+                  intercepted = true;
+                  break;
+                }
+              }
+            }
+            if (intercepted) break;
+          }
           const bonus = p.vulcan ? 2 : (p.piercing ? 10 : 4);
           if (p.piercing) {
             if (!p.hitIds) p.hitIds = new Set();
@@ -8988,7 +9423,7 @@ function update(dt) {
               if ((p.x - other.x) ** 2 + (p.y - other.y) ** 2 < rR * rR) { hitRival = other; break; }
             }
             if (hitRival) {
-              damageTarget(hitRival, Math.round((p.damage || 18) * 1.45), p.x, p.y, p.z, 12, Math.atan2(p.vy, p.vx), 'sub');
+              damageTarget(hitRival, Math.round((p.damage || 18) * 1.45), p.x, p.y, p.z, 12, Math.atan2(p.vy, p.vx), 'sub', false, true);
               reachedGoal = true;
               break;
             }
@@ -9001,7 +9436,7 @@ function update(dt) {
           }
         }
       }
-      if(reachedGoal||p.z<=0||hitBuilding(p.x,p.y,p.z)){
+      if(reachedGoal||p.z<=0||hitAndDamageBuilding(p.x,p.y,p.z,p.vulcan?18:Math.max(48,p.damage||70),p.vx,p.vy,'beam')){
         if (p.beam?.homingBeam && p.beamPts) p.beamPts.push({ x: p.x, y: p.y, z: p.z });
         if(p.vulcan) addFlashLight(p.x,p.y,p.z,1,.8,.3,16,.7,.045);
         else beamSparks(p);
@@ -9054,7 +9489,7 @@ function update(dt) {
             }
           }
         }
-        if (p.z <= 0 || hitBuilding(p.x, p.y, p.z)) {
+        if (p.z <= 0 || hitAndDamageBuilding(p.x, p.y, p.z, Math.max(85, p.damage || 120), p.vx, p.vy, p.railgun ? 'kinetic' : 'explosive')) {
           if (p.railgun) spawnRailgunImpact(p.x, p.y, Math.max(1, p.z), Math.atan2(p.vy, p.vx));
           else spawnMetalSlugExplosion(p.x, p.y, Math.max(1, p.z), false);
           blocked = true;
@@ -9159,11 +9594,12 @@ function update(dt) {
       }
     }
 
-    if (reachedGoal || (!hit && (p.z <= 0 || hitBuilding(p.x, p.y, p.z)))) {
+    if (reachedGoal || (!hit && (p.z <= 0 || hitAndDamageBuilding(p.x, p.y, p.z, p.type === 'bazooka_rocket' ? 210 : (p.type === 'missile' ? 115 : Math.max(55, p.damage || 60)), p.vx, p.vy, (p.type === 'bazooka_rocket' || p.type === 'missile' || p.type === 'tank_shell') ? 'explosive' : 'kinetic')))) {
       hit = true;
       const iz = Math.max(1, p.z);
       if (p.type === 'bazooka_rocket') {
         spawnMetalSlugExplosion(p.x, p.y, iz, true);
+        if (destrBldSys) splashDestructibleBuildings(destrBldSys, p.x, p.y, iz, 78, 165, 'explosive', getBuildingDamageCallbacks());
         if (p.friendly) {
           const pk = p.dmgKind || 'primary';
           const splashDmg = Math.round(220 * (pk === 'heavy' || pk === 'sub' ? mech.specialDmgMult : mech.mgDmgMult));
@@ -9176,6 +9612,9 @@ function update(dt) {
         }
       } else if (p.type === 'asr_slug' || p.type === 'missile' || p.type === 'tank_shell') {
         spawnMetalSlugExplosion(p.x, p.y, iz, false);
+        if (destrBldSys && (p.type === 'missile' || p.type === 'tank_shell')) {
+          splashDestructibleBuildings(destrBldSys, p.x, p.y, iz, 52, 95, 'explosive', getBuildingDamageCallbacks());
+        }
         if (p.type === 'missile') {
           if (p.friendly) {
             let directTarget = null;
@@ -9204,6 +9643,29 @@ function update(dt) {
       }
     }
     if (hit) swapRemoveAt(projectiles, i);
+  }
+
+  if (!isSpaceMap() && destrBldSys) {
+    updateDestructibleBuildings(destrBldSys, dt, mech, destructibles, getBuildingDamageCallbacks());
+  }
+  if (!isSpaceMap() && metropolisTraffic) {
+    updateMetropolisTraffic(metropolisTraffic, dt, mech, destructibles, destrBldSys, getBuildingDamageCallbacks());
+  }
+  if (!isSpaceMap() && onogoroShips) {
+    updateOnogoroNavalShips(onogoroShips, dt, state.time, destructibles, {
+      addRipple,
+      addFlashLight,
+      playVulcan() { sfx.playAutocannon(true); },
+      spawnVulcan(vx0, vy0, vz0, dvx, dvy, dvz) {
+        projectiles.push({
+          type: 'bullet',
+          friendly: true, vulcan: true, dmgKind: 'sub',
+          x: vx0, y: vy0, z: vz0,
+          vx: dvx, vy: dvy, vz: dvz,
+          damage: 7, age: 0, life: 0.62, lit: false,
+        });
+      },
+    });
   }
 
   // Particles, Ripples, Winds, Lights
@@ -9699,6 +10161,7 @@ const _frameObj = {
   mechDownwash: { x: 0, y: 0, z: 0, strength: 0 },
   particles: _frameParticles,
   maxLights: 16, maxParticles: MAX_PARTICLES, grassDrawCount: 64000,
+  playerCut: [0, 0, 0, 0],
 };
 
 function ss01(x) {
@@ -9935,9 +10398,28 @@ function buildRenderFrame() {
       if (sb.shadow) shadows.push(sb.shadow);
       if (sb.lampLight) {
         const flicker = 0.88 + 0.12 * Math.sin(state.time * 9.0 + sb.x);
-        lights.push({ x: sb.lampLight.x, y: sb.lampLight.y, z: sb.lampLight.z, r: 1.0, g: 0.68, b: 0.30, radius: 85, intensity: 0.95 * flicker });
+        const lInt = sb.lampLight.intensity ?? 0.95;
+        lights.push({ x: sb.lampLight.x, y: sb.lampLight.y, z: sb.lampLight.z, r: 1.0, g: 0.72, b: 0.36, radius: 85, intensity: lInt * flicker });
       }
     }
+    if (state.mode === 'playing' && destrBldSys) {
+      pushDestructibleBuildingDraws(destrBldSys, voxelDraws, shadows, lights, camX, camY, cullX, cullY, mech);
+      if (metropolisTraffic) {
+        pushMetropolisTrafficDraws(metropolisTraffic, voxelDraws, shadows, lights, camX, camY, cullX, cullY);
+      }
+      if (onogoroShips) {
+        pushOnogoroShipDraws(onogoroShips, voxelDraws, shadows, lights, camX, camY, cullX, cullY);
+      }
+      const pScreen = worldToScreen(mech.x, mech.y, (mech.z || 0) + 18, camX, camY, state.zoom);
+      _frameObj.playerCut[0] = pScreen.x;
+      _frameObj.playerCut[1] = FBO_H - pScreen.y;
+      _frameObj.playerCut[2] = mech.y;
+      _frameObj.playerCut[3] = 1.0;
+    } else {
+      _frameObj.playerCut[3] = 0.0;
+    }
+  } else {
+    _frameObj.playerCut[3] = 0.0;
   }
 
   // === HANGAR SHOWCASE MODE: Render Selected Unit Up-Close on Rotating Turntable ===
@@ -9952,7 +10434,11 @@ function buildRenderFrame() {
         hangarMuzzlePos.valid = false;
       } else {
         const showId = resolveDisplayModelId(item.id, state.hangarWeapon === 'special' && state.hangarAction === 'attack' && state.hangarAttackTimer > 0);
-        drawMotion(voxelDraws, heroModels, showId, previewMotion(showId, hx, hy, ang), hangarMuzzlePos);
+        const hPM = previewMotion(showId, hx, hy, ang);
+        if (item.id === 'O16013' && state.hangarWeapon === 'special' && state.hangarAction === 'attack' && state.hangarAttackTimer > 0 && (state.time - state.hangarAttackStart) > 0.25) {
+          hPM.rigTint = [0.50, 0.86, 1.0, -2.0];
+        }
+        drawMotion(voxelDraws, heroModels, showId, hPM, hangarMuzzlePos);
         hangarMuzzlePos.valid = Number.isFinite(hangarMuzzlePos.x);
       }
       shadows.push({ x: hx, y: hy, z: 22, radius: 22 });
@@ -10011,9 +10497,10 @@ function buildRenderFrame() {
         renderParticles.push({ x: s.x, y: s.y, z: s.z, size: 13.5, scaleY: 0.56, sprite: 19, rot: rotS, r: 1.0, g: 0.82, b: 0.22, alpha: 1, emissive: true });
         lights.push({ x: s.x, y: s.y, z: s.z, r: 1.0, g: 0.64, b: 0.18, radius: 64, intensity: 1.6 });
       } else if (s.kind === 'vulcan_tracer') {
-        const sz = s.size || 7.2;
-        renderParticles.push({ x: s.x, y: s.y, z: s.z, size: sz, scaleY: 1.0, sprite: 18, rot: rotS, r: 1.0, g: 0.86, b: 0.14, alpha: 1, emissive: true });
-        renderParticles.push({ x: s.x, y: s.y, z: s.z + 0.12, size: sz * 0.48, scaleY: 0.85, sprite: 18, rot: rotS, r: 1.0, g: 1.0, b: 0.82, alpha: 1, emissive: true });
+        const sz = s.size || 4.6;
+        renderParticles.push({ x: s.x, y: s.y, z: s.z, size: sz, scaleY: 0.76, sprite: 18, rot: rotS, r: 1.0, g: 0.86, b: 0.14, alpha: 1, emissive: true });
+        renderParticles.push({ x: s.x, y: s.y, z: s.z + 0.12, size: sz * 0.50, scaleY: 0.66, sprite: 18, rot: rotS, r: 1.0, g: 1.0, b: 0.82, alpha: 1, emissive: true });
+        lights.push({ x: s.x, y: s.y, z: s.z, r: 1.0, g: 0.86, b: 0.14, radius: 24, intensity: 0.65 });
       } else if (s.kind === 'twin_shell') {
         const sz = s.size || 9.4;
         renderParticles.push({ x: s.x, y: s.y, z: s.z, size: sz, scaleY: 0.90, sprite: 18, rot: rotS, r: 1.0, g: 0.72, b: 0.06, alpha: 1, emissive: true });
@@ -10103,7 +10590,8 @@ function buildRenderFrame() {
         });
       }
     }
-    shadows.push({ x: mech.x, y: mech.y, z: mech.z + 20, radius: 19 });
+    const playerCloakActive = (mech.stealthTimer || 0) > 0 && (mech.stealthTimer > 0.8 || (Math.floor(state.time * 16) % 2 === 0));
+    if (!playerCloakActive) shadows.push({ x: mech.x, y: mech.y, z: mech.z + 20, radius: 19 });
   }
 
   const altFade = clamp(1.0 - mech.z / 76, 0.25, 1.0);
@@ -10232,9 +10720,9 @@ function buildRenderFrame() {
         lights.push({ x: p.x, y: p.y, z: p.z, r: 1.0, g: 0.68, b: 0.22, radius: 52, intensity: 1.35 });
       }
     } else if (p.vulcan) {
-      renderParticles.push({x:p.x,y:p.y,z:p.z,size:8.8,scaleY:.92,sprite:18,rot,r:1.0,g:0.92,b:0.02,alpha:1,emissive:true});
-      renderParticles.push({x:p.x,y:p.y,z:p.z+.12,size:4.5,scaleY:.80,sprite:18,rot,r:1.0,g:1.0,b:0.65,alpha:1,emissive:true});
-      lights.push({x:p.x,y:p.y,z:p.z,r:1.0,g:0.90,b:0.08,radius:26,intensity:0.72});
+      renderParticles.push({x:p.x,y:p.y,z:p.z,size:4.8,scaleY:.78,sprite:18,rot,r:1.0,g:0.92,b:0.06,alpha:1,emissive:true});
+      renderParticles.push({x:p.x,y:p.y,z:p.z+.10,size:2.5,scaleY:.68,sprite:18,rot,r:1.0,g:1.0,b:0.72,alpha:1,emissive:true});
+      lights.push({x:p.x,y:p.y,z:p.z,r:1.0,g:0.90,b:0.10,radius:16,intensity:0.48});
     }else if (p.type === 'bullet') {
       // High-saturation bright vivid YELLOW flattened American football + tight bright lemon-white center glint
       renderParticles.push({ x: p.x, y: p.y, z: p.z, size: 10.6, scaleY: 1.0, sprite: 18, rot, r: 1.0, g: 0.90, b: 0.02, alpha: 1, emissive: true });
@@ -10273,11 +10761,13 @@ function buildRenderFrame() {
   _frameObj.camX = camX; _frameObj.camY = camY; _frameObj.zoom = state.zoom; _frameObj.time = state.time;
   _frameObj.lighting = activeSpaceMode
     ? SPACE_LIGHTING
-    : activeMapForFrame?.isDesert
-      ? DESERT_LIGHTING
-      : activeMapForFrame?.hasWaterSlow
-        ? COASTAL_LIGHTING
-        : getInterpolatedLighting();
+    : activeMapForFrame?.isMetropolis
+      ? METROPOLIS_LIGHTING
+      : activeMapForFrame?.isDesert
+        ? DESERT_LIGHTING
+        : activeMapForFrame?.hasWaterSlow
+          ? COASTAL_LIGHTING
+          : getInterpolatedLighting();
   _frameObj.spaceMode = activeSpaceMode;
   _frameObj.spaceFlip = (state.mode === 'playing' && activeSpaceMode && state.faction === 'zaft');
   _frameObj.skipGround = false;
@@ -10379,22 +10869,172 @@ function drawYellowRailgunBeam(ctx, tail, head, wScale, alpha = 1) {
   ctx.restore();
 }
 
-function drawGreenCannonBeam(ctx, tail, head, wScale, alpha = 1) {
+// Unified authentic Gundam beam head & tail renderer:
+//   - 'rifle':   rounded cylindrical head (semi-circular dome) + tapering sharp comet tail
+//   - 'capsule': plump rounded teardrop/oval energy packet + short tapered tail (spray/pistol/DRAGOON)
+function drawStyledGundamBeam(ctx, tail, head, wScale, bc, style = 'rifle', alpha = 1) {
+  const dx = head.x - tail.x;
+  const dy = head.y - tail.y;
+  const len = Math.hypot(dx, dy);
+  const rgb = bc
+    ? `${Math.round(bc[0] * 255)},${Math.round(bc[1] * 255)},${Math.round(bc[2] * 255)}`
+    : '255,56,158';
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.globalCompositeOperation = 'lighter';
+
+  if (len < 2) {
+    const r = Math.max(1.5, wScale * (style === 'capsule' ? 2.1 : 1.7));
+    ctx.fillStyle = `rgba(${rgb},0.38)`;
+    ctx.beginPath(); ctx.arc(head.x, head.y, r * 1.9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = `rgba(${rgb},0.92)`;
+    ctx.beginPath(); ctx.arc(head.x, head.y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff9ff';
+    ctx.beginPath(); ctx.arc(head.x, head.y, r * 0.52, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  const ux = dx / len, uy = dy / len;
+  const nx = -uy, ny = ux;
+  const ang = Math.atan2(dy, dx);
+
+  if (style === 'capsule') {
+    // Teardrop / capsule energy packet: plump rounded head, sleek tapered tail
+    const rHead = Math.max(1.6, wScale * 1.42);
+    const drawTeardrop = (rMul, lenMul, col, coreShift = 0) => {
+      const rx = rHead * rMul;
+      const hx = head.x + ux * (rx * 0.15 + coreShift);
+      const hy = head.y + uy * (rx * 0.15 + coreShift);
+      const tx = head.x - ux * (len * lenMul);
+      const ty = head.y - uy * (len * lenMul);
+      const shoulderX = hx - ux * Math.min(len * lenMul * 0.35, rx * 1.25);
+      const shoulderY = hy - uy * Math.min(len * lenMul * 0.35, rx * 1.25);
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.quadraticCurveTo(shoulderX + nx * rx * 1.12, shoulderY + ny * rx * 1.12, hx + nx * rx * 0.92, hy + ny * rx * 0.92);
+      ctx.arc(hx, hy, rx * 0.92, ang + Math.PI * 0.5, ang - Math.PI * 0.5, true);
+      ctx.quadraticCurveTo(shoulderX - nx * rx * 1.12, shoulderY - ny * rx * 1.12, tx, ty);
+      ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.fill();
+    };
+    drawTeardrop(2.35, 1.04, `rgba(${rgb},0.16)`);
+    drawTeardrop(1.42, 1.00, `rgba(${rgb},0.42)`);
+    drawTeardrop(1.00, 0.94, `rgba(${rgb},0.92)`);
+    // Bright white oval energy core concentrated in forward 45%
+    const cx = head.x - ux * Math.min(len * 0.18, rHead * 0.65);
+    const cy = head.y - uy * Math.min(len * 0.18, rHead * 0.65);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, Math.max(1.2, Math.min(len * 0.32, rHead * 1.55)), Math.max(0.8, rHead * 0.56), ang, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff9ff';
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  // Standard beam rifle: rounded cylindrical dome head + smooth tapering comet tail
+  const rHead = Math.max(1.25, wScale * 1.08);
+  const drawComet = (rMul, tailRatio, lenMul, col) => {
+    const rh = rHead * rMul;
+    const rt = rh * tailRatio;
+    const hx = head.x;
+    const hy = head.y;
+    const tx = head.x - ux * (len * lenMul);
+    const ty = head.y - uy * (len * lenMul);
+    const mx = tx + (hx - tx) * 0.58;
+    const my = ty + (hy - ty) * 0.58;
+    ctx.beginPath();
+    ctx.moveTo(tx + nx * rt, ty + ny * rt);
+    ctx.quadraticCurveTo(mx + nx * (rh * 0.78), my + ny * (rh * 0.78), hx + nx * rh, hy + ny * rh);
+    ctx.arc(hx, hy, rh, ang + Math.PI * 0.5, ang - Math.PI * 0.5, true);
+    ctx.quadraticCurveTo(mx - nx * (rh * 0.78), my - ny * (rh * 0.78), tx - nx * rt, ty - ny * rt);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+  };
+  drawComet(2.85, 0.08, 1.02, `rgba(${rgb},0.11)`);
+  drawComet(1.85, 0.08, 1.00, `rgba(${rgb},0.24)`);
+  drawComet(1.18, 0.07, 0.96, `rgba(${rgb},0.82)`);
+  // Intense white-hot core concentrated in the forward 65%
+  drawComet(0.56, 0.04, 0.72, '#fff9ff');
+
+  // Compact glow strictly at the cylindrical front dome (no bulb at tail!)
+  ctx.fillStyle = `rgba(${rgb},0.34)`;
+  ctx.beginPath(); ctx.arc(head.x, head.y, rHead * 2.15, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(head.x, head.y, rHead * 0.52, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawBeamShockRings(ctx, head, ux, uy, wScale, rgbStr, alpha = 1) {
+  const ang = Math.atan2(uy, ux);
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.lineCap = 'round';
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  for (const [back, rMul, aMul] of [[wScale * 2.4, 2.35, 0.58], [wScale * 6.0, 3.15, 0.34]]) {
+    const rx = head.x - ux * back;
+    const ry = head.y - uy * back;
+    ctx.beginPath();
+    ctx.ellipse(rx, ry, Math.max(1.2, wScale * 0.72), Math.max(2.6, wScale * rMul), ang, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(${rgbStr},${aMul.toFixed(2)})`;
+    ctx.lineWidth = Math.max(0.85, wScale * 0.32);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawGreenCannonBeam(ctx, tail, head, wScale, alpha = 1, opts = {}) {
+  const dx = head.x - tail.x, dy = head.y - tail.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) return;
+  const ux = dx / len, uy = dy / len;
+  const nx = -uy, ny = ux;
+  const ang = Math.atan2(dy, dx);
+  const piercingTip = !!opts.piercingTip;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  // Flat butt cut at tail for authentic sustained particle-column cutoff!
+  ctx.lineCap = 'butt';
   ctx.globalAlpha = alpha;
   ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(head.x, head.y);
-  ctx.lineWidth = wScale * 4.4; ctx.strokeStyle = 'rgba(28, 255, 118, 0.22)'; ctx.stroke();
-  ctx.lineWidth = wScale * 2.4; ctx.strokeStyle = 'rgba(42, 255, 128, 0.62)'; ctx.stroke();
+  ctx.lineWidth = wScale * 4.2; ctx.strokeStyle = 'rgba(28, 255, 118, 0.20)'; ctx.stroke();
+  ctx.lineWidth = wScale * 2.35; ctx.strokeStyle = 'rgba(42, 255, 128, 0.60)'; ctx.stroke();
   ctx.lineWidth = wScale * 1.45; ctx.strokeStyle = '#3eff84'; ctx.stroke();
   ctx.lineWidth = wScale * 0.72; ctx.strokeStyle = '#f2fff8'; ctx.stroke();
-  ctx.fillStyle = 'rgba(52, 255, 138, 0.48)';
-  ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 2.1, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(head.x, head.y, wScale * 2.4, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 0.9, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(head.x, head.y, wScale * 1.0, 0, Math.PI * 2); ctx.fill();
+
+  if (piercingTip) {
+    // High-output sniper / piercing wedge tip
+    const tipX = head.x + ux * (wScale * 4.2);
+    const tipY = head.y + uy * (wScale * 4.2);
+    for (const [hw, col] of [[wScale * 1.45, 'rgba(42,255,128,0.48)'], [wScale * 0.76, '#3eff84'], [wScale * 0.38, '#f6fff9']]) {
+      ctx.beginPath();
+      ctx.moveTo(head.x + nx * hw, head.y + ny * hw);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(head.x - nx * hw, head.y - ny * hw);
+      ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.fill();
+    }
+    drawBeamShockRings(ctx, head, ux, uy, wScale, '150,255,205', alpha);
+  } else {
+    // Standard Mega Particle Cannon rounded cylindrical dome front
+    ctx.fillStyle = 'rgba(42, 255, 128, 0.52)';
+    ctx.beginPath(); ctx.arc(head.x, head.y, wScale * 1.55, ang - Math.PI * 0.5, ang + Math.PI * 0.5); ctx.fill();
+    ctx.fillStyle = '#3eff84';
+    ctx.beginPath(); ctx.arc(head.x, head.y, wScale * 0.78, ang - Math.PI * 0.5, ang + Math.PI * 0.5); ctx.fill();
+    ctx.fillStyle = '#f6fff9';
+    ctx.beginPath(); ctx.arc(head.x, head.y, wScale * 0.38, ang - Math.PI * 0.5, ang + Math.PI * 0.5); ctx.fill();
+  }
+
+  // Subtle muzzle glow strictly while beam is actively firing (fades cleanly for flat detached tail)
+  if (alpha > 0.78) {
+    ctx.fillStyle = 'rgba(52, 255, 138, 0.42)';
+    ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 1.65, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 0.65, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -10521,8 +11161,9 @@ function drawSeedRedWhiteCannonBeam(ctx, tail, head, wScale, phase, alpha = 1) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Pass 1: Wide outer rose-violet plasma halo (additive)
+  // Pass 1: Wide outer rose-violet plasma halo (additive, flat butt cutoff at tail!)
   ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'butt';
   ctx.beginPath();
   ctx.moveTo(tail.x, tail.y);
   ctx.lineTo(head.x, head.y);
@@ -10533,9 +11174,9 @@ function drawSeedRedWhiteCannonBeam(ctx, tail, head, wScale, phase, alpha = 1) {
   ctx.strokeStyle = 'rgba(255, 62, 118, 0.34)';
   ctx.stroke();
 
-  // Pass 2: Normal blending so crimson-red clearly interlaces over pure white (never washes out!)
+  // Pass 2: Normal blending so crimson-red clearly interlaces over pure white (flat cut tail column!)
   ctx.globalCompositeOperation = 'source-over';
-  // Pure white tapered plasma sheath + rounded caps
+  ctx.lineCap = 'butt';
   ctx.beginPath();
   ctx.moveTo(tail.x, tail.y);
   ctx.lineTo(head.x, head.y);
@@ -10623,13 +11264,27 @@ function drawSeedRedWhiteCannonBeam(ctx, tail, head, wScale, phase, alpha = 1) {
     ctx.stroke();
   }
 
-  // Bright muzzle & tip plasma flares
-  ctx.fillStyle = 'rgba(255, 55, 95, 0.48)';
-  ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 2.3, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(head.x, head.y, wScale * 2.5, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 1.0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(head.x, head.y, wScale * 1.05, 0, Math.PI * 2); ctx.fill();
+  // Piercing conical lance tip + subtle shockwave distortion rings for SEED high-output cannons
+  const tipX = head.x + ux * (wScale * 4.4);
+  const tipY = head.y + uy * (wScale * 4.4);
+  for (const [hw, col] of [[wScale * 1.55, 'rgba(255,55,95,0.45)'], [wScale * 0.92, '#ffffff'], [wScale * 0.48, '#ff2634']]) {
+    ctx.beginPath();
+    ctx.moveTo(head.x + nx * hw, head.y + ny * hw);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(head.x - nx * hw, head.y - ny * hw);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+  }
+  drawBeamShockRings(ctx, head, ux, uy, wScale, '255,190,225', alpha);
+
+  // Subtle muzzle flare only while actively firing (clean flat cutoff on fade)
+  if (alpha > 0.78) {
+    ctx.fillStyle = 'rgba(255, 55, 95, 0.42)';
+    ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 1.65, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 0.65, 0, Math.PI * 2); ctx.fill();
+  }
 
   ctx.restore();
 }
@@ -10927,7 +11582,7 @@ function drawHud(frame) {
       const rem = Math.max(0, p.life - p.age);
       const fade = clamp(rem / 0.10, 0, 1);
       const wShrink = 0.30 + 0.70 * fade;
-      drawGreenCannonBeam(ctx, gTail, head, frame.zoom * p.beam.width * wShrink, fade);
+      drawGreenCannonBeam(ctx, gTail, head, frame.zoom * p.beam.width * wShrink, fade, { piercingTip: true });
       continue;
     }
     if (p.beam.seedCannon) {
@@ -10940,33 +11595,9 @@ function drawHud(frame) {
       drawSeedRedWhiteCannonBeam(ctx, seedTail, head, frame.zoom * p.beam.width * wShrink, state.time * 2.2 + (p.seedPhase || 0), fade);
       continue;
     }
-    ctx.save();
-    if(rifle){
-      ctx.globalAlpha=clamp((p.life-p.age)/.035,0,1);
-      ctx.globalCompositeOperation='lighter';
-      const radius=frame.zoom*(p.beam.spray?6.5:10+Math.sin(p.age*79));
-      beamGlow(ctx,tail,radius*(p.beam.spray?.45:.55));
-      beamGlow(ctx,head,radius*(p.impact?(p.beam.spray?1.0:1.32):(p.beam.spray?.65:.82)));
-    }
-    ctx.lineCap='round';
-    ctx.beginPath();
-    ctx.moveTo(tail.x,tail.y);
-    ctx.lineTo(head.x,head.y);
-    const bc = p.beam.color;
-    const hexRgb = bc ? `rgba(${Math.round(bc[0] * 255)},${Math.round(bc[1] * 255)},${Math.round(bc[2] * 255)},` : null;
-    const layers = rifle
-      ? (hexRgb
-        ? [[6, `${hexRgb}0.08)`], [3.8, `${hexRgb}0.16)`], [2, `${hexRgb}0.68)`], [0.85, '#fff6ff']]
-        : [[6,'#fa35b010'],[3.8,'#ff289024'],[2,'#ff389da8'],[.85,'#fff6ff']])
-      : (hexRgb
-        ? [[3.8, `${hexRgb}0.28)`], [2, `${hexRgb}0.95)`], [0.85, '#fff6ff']]
-        : [[3.8,'#ff289041'],[2,'#ff389d'],[.85,'#fff6ff']]);
-    for(const [width,color] of layers){
-      ctx.lineWidth=frame.zoom*p.beam.width*width;
-      ctx.strokeStyle=color;
-      ctx.stroke();
-    }
-    ctx.restore();
+    const bAlpha = rifle ? clamp((p.life - p.age) / 0.045, 0, 1) : 1;
+    const bStyle = (p.beam.spray || (p.beam.length || 100) <= 65) ? 'capsule' : 'rifle';
+    drawStyledGundamBeam(ctx, tail, head, frame.zoom * p.beam.width, p.beam.color, bStyle, bAlpha);
   }
   for(const draw of frame.voxelDraws)if(draw.trail)drawTrail(ctx,frame,draw.trail);
   if (state.mode === 'playing') {
@@ -11024,21 +11655,35 @@ function drawHud(frame) {
       const oy = MAP_CY + Math.sin(ang) * 7;
       const oz = 24.5;
       const oScr = worldToScreen(ox, oy, oz, frame.camX, frame.camY, frame.zoom);
-      const coneLen = 82 * (0.55 + 0.45 * (1 - pulse));
+      // Scatter / Spread Beam: flared jagged flame-like fan + fuzzy wide front + escaping energy sparks!
+      const coneLen = 84 * (0.55 + 0.45 * (1 - pulse));
       const halfCone = (65 * Math.PI) / 180; // 130° cone
-      const steps = 10;
+      const steps = 16;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.beginPath();
       ctx.moveTo(oScr.x, oScr.y);
       for (let i = 0; i <= steps; i++) {
         const a = ang - halfCone + (halfCone * 2 * i) / steps;
-        const p = worldToScreen(ox + Math.cos(a) * coneLen, oy + Math.sin(a) * coneLen, oz - 2, frame.camX, frame.camY, frame.zoom);
+        const jag = (i % 2 === 0 ? 1.07 : 0.87) + 0.06 * Math.sin(state.time * 26 + i * 2.1);
+        const p = worldToScreen(ox + Math.cos(a) * coneLen * jag, oy + Math.sin(a) * coneLen * jag, oz - 2, frame.camX, frame.camY, frame.zoom);
         ctx.lineTo(p.x, p.y);
       }
       ctx.closePath();
-      ctx.fillStyle = `rgba(255, 244, 178, ${(alpha * 0.58).toFixed(3)})`;
+      const fanGrad = ctx.createRadialGradient(oScr.x, oScr.y, 4, oScr.x, oScr.y, coneLen * frame.zoom * 1.15);
+      fanGrad.addColorStop(0, `rgba(255, 255, 232, ${(alpha * 0.82).toFixed(3)})`);
+      fanGrad.addColorStop(0.55, `rgba(255, 232, 128, ${(alpha * 0.50).toFixed(3)})`);
+      fanGrad.addColorStop(1, 'rgba(255, 204, 72, 0)');
+      ctx.fillStyle = fanGrad;
       ctx.fill();
+      // Escaping stray energy sparks fanning out beyond the flared rim
+      for (let sp = 0; sp < 14; sp++) {
+        const sa = ang - halfCone * 1.08 + (halfCone * 2.16 * ((sp * 0.37 + state.time * 0.8) % 1));
+        const sd = coneLen * (0.48 + 0.68 * ((sp * 0.53 + state.time * 2.3) % 1));
+        const ptS = worldToScreen(ox + Math.cos(sa) * sd, oy + Math.sin(sa) * sd, oz - 2 + Math.sin(sp * 3.1) * 4, frame.camX, frame.camY, frame.zoom);
+        ctx.fillStyle = `rgba(255, 248, 198, ${(alpha * 0.85).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(ptS.x, ptS.y, Math.max(1.2, 2.2 * frame.zoom * 0.55), 0, Math.PI * 2); ctx.fill();
+      }
       // Bright chest emitter starburst
       const coreR = (8 + 14 * alpha) * (state.zoom / 2.2);
       const grad = ctx.createRadialGradient(oScr.x, oScr.y, 1, oScr.x, oScr.y, coreR);
@@ -11081,7 +11726,7 @@ function drawHud(frame) {
         const rem = Math.max(0, s.life - s.age);
         const fade = clamp(rem / 0.10, 0, 1);
         const wShrink = 0.30 + 0.70 * fade;
-        drawGreenCannonBeam(ctx, gTail, head, frame.zoom * (s.width || 1.72) * wShrink, fade);
+        drawGreenCannonBeam(ctx, gTail, head, frame.zoom * (s.width || 1.72) * wShrink, fade, { piercingTip: true });
         continue;
       }
       if (s.seedCannon) {
@@ -11094,16 +11739,9 @@ function drawHud(frame) {
         drawSeedRedWhiteCannonBeam(ctx, seedTail, head, frame.zoom * (s.width || 2.3) * wShrink, state.time * 2.2 + (s.seedPhase || 0), fade);
         continue;
       }
-      ctx.globalAlpha = alpha;
-      const wScale = frame.zoom * (s.width || 1.0);
-      ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(head.x, head.y);
-      ctx.lineWidth = wScale * 4.6; ctx.strokeStyle = s.colOut; ctx.stroke();
-      ctx.lineWidth = wScale * 2.0; ctx.strokeStyle = s.colIn; ctx.stroke();
-      ctx.lineWidth = wScale * 0.85; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-      // Fast zero-allocation muzzle/tip soft glow discs (eliminates 60fps gradient stutter!)
-      ctx.fillStyle = s.colOut;
-      ctx.beginPath(); ctx.arc(head.x, head.y, wScale * 3.4, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(tail.x, tail.y, wScale * 2.6, 0, Math.PI * 2); ctx.fill();
+      const hCol = s.isZeonBeam ? [0.22, 1.0, 0.52] : (s.colIn === '#38ff84' ? [0.22, 1.0, 0.52] : [1.0, 0.24, 0.62]);
+      const hStyle = (s.length || 78) <= 65 ? 'capsule' : 'rifle';
+      drawStyledGundamBeam(ctx, tail, head, frame.zoom * (s.width || 1.0), hCol, hStyle, alpha);
     }
     ctx.restore();
   }
@@ -11226,6 +11864,18 @@ function drawHud(frame) {
     if (en.isEnemy && en.hp > 0) drawStatusOverlay(ctx, frame, en, sxScale, syScale, state.time, t);
   }
   drawFloatingTexts(ctx, frame, floatingTexts, sxScale, syScale);
+  if (!state.gameOver && (mech.stealthTimer || 0) > 0) {
+    const stSp = worldToScreen(mech.x, mech.y, mech.z + 36, frame.camX, frame.camY, frame.zoom);
+    const stTxt = `海市蜃樓 ${mech.stealthTimer.toFixed(1)}s · 攻+30% / 傷+30%`;
+    ctx.save();
+    ctx.font = '900 11px Consolas, "Microsoft JhengHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(4, 10, 18, 0.85)';
+    ctx.fillRect(stSp.x * sxScale - 96, stSp.y * syScale - 14, 192, 16);
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillText(stTxt, stSp.x * sxScale, stSp.y * syScale - 2);
+    ctx.restore();
+  }
   if (!state.gameOver && mech.qbOverdriveTimer > 0) {
     const odSp = worldToScreen(mech.x, mech.y, mech.z - 4, frame.camX, frame.camY, frame.zoom);
     const odTxt = `OVERDRIVE ${mech.qbOverdriveTimer.toFixed(1)}s`;
@@ -11714,21 +12364,44 @@ function drawHud(frame) {
       microIcon: fActive ? 'reticle' : '',
       active: fActive || (act3 && fReady),
     };
-  } else if (b3) {
-    const bazReady = mech.specialAmmo > 0 && mech.twinBazReloadTimer <= 0;
-    const bazMaxCd = Math.max(2.5, b3.cd * mech.missileCdMult);
-    const bazRatio = bazReady
-      ? (mech.specialAmmo / Math.max(1, mech.specialMaxAmmo))
-      : (1.0 - clamp(mech.twinBazReloadTimer / bazMaxCd, 0, 1));
+  } else if (b3?.weapon === 'vulcan') {
+    const vActive = mech.vulcanBurstTimer > 0.01;
+    const vReady = !vActive && mech.twinBazReloadTimer <= 0.01;
+    const vMaxCd = Math.max(2.0, (b3.cd || 3.5) * mech.missileCdMult);
     slot3 = {
       id: k3Tag,
       name: b3.short,
       art: getWeaponArtKey(unit, 3, mech.specialWeapon),
-      valMain: bazReady ? (b3.twin ? `2×${mech.specialAmmo}` : String(mech.specialAmmo).padStart(2, '0')) : `${mech.twinBazReloadTimer.toFixed(1)}s`,
-      valSub: bazReady ? (b3.twin ? '' : `/ ${String(mech.specialMaxAmmo).padStart(2, '0')}`) : '',
+      valMain: vActive ? `${mech.vulcanBurstTimer.toFixed(1)}s` : (vReady ? 'AUTO' : `${mech.twinBazReloadTimer.toFixed(1)}s`),
+      valSub: '',
+      ratio: vActive
+        ? clamp(mech.vulcanBurstTimer / Math.max(0.1, b3.duration || 2.8), 0, 1)
+        : (vReady ? 1 : (1.0 - clamp(mech.twinBazReloadTimer / vMaxCd, 0, 1))),
+      badge: vActive ? 'AUTO' : (vReady ? 'READY' : ''),
+      microIcon: vActive ? '' : 'reticle',
+      active: vActive || (act3 && vReady),
+      autoLit: vActive,
+    };
+  } else if (b3) {
+    const stActive = (b3.stealthDur || 0) > 0 && (mech.stealthTimer || 0) > 0.01;
+    const bazReady = mech.specialAmmo > 0 && mech.twinBazReloadTimer <= 0;
+    const bazMaxCd = Math.max(2.5, b3.cd * mech.missileCdMult);
+    const bazRatio = stActive
+      ? clamp(mech.stealthTimer / Math.max(0.1, mech.stealthMaxDur || b3.stealthDur || 5.0), 0, 1)
+      : (bazReady
+        ? (mech.specialAmmo / Math.max(1, mech.specialMaxAmmo))
+        : (1.0 - clamp(mech.twinBazReloadTimer / bazMaxCd, 0, 1)));
+    slot3 = {
+      id: k3Tag,
+      name: b3.short,
+      art: getWeaponArtKey(unit, 3, mech.specialWeapon),
+      valMain: stActive ? `${mech.stealthTimer.toFixed(1)}s` : (bazReady ? (b3.twin ? `2×${mech.specialAmmo}` : String(mech.specialAmmo).padStart(2, '0')) : `${mech.twinBazReloadTimer.toFixed(1)}s`),
+      valSub: stActive ? '' : (bazReady ? (b3.twin ? '' : `/ ${String(mech.specialMaxAmmo).padStart(2, '0')}`) : ''),
       ratio: bazRatio,
+      badge: stActive ? 'STEALTH' : '',
       microIcon: b3.weapon === 'missile' ? 'reticle' : 'blast',
-      active: act3 && bazReady,
+      active: stActive || (act3 && bazReady),
+      autoLit: stActive,
     };
   } else {
     slot3 = {
@@ -11873,6 +12546,13 @@ function dispatchPcBoundInput(code, map) {
         fireBeamFangRush();
       } else if (unit.builtin3?.weapon === 'funnel') {
         fireFunnelSystem();
+      } else if (unit.builtin3?.weapon === 'vulcan') {
+        if (mech.vulcanBurstTimer <= 0 && mech.twinBazReloadTimer <= 0) {
+          fireSpecialWeapon();
+        } else if (mech.vulcanBurstTimer <= 0) {
+          state.waveBannerTimer = 1.1;
+          state.waveBannerText = `${unit.builtin3.short} CD ${mech.twinBazReloadTimer.toFixed(1)}s`;
+        }
       } else if (unit.builtin3) {
         if (mech.specialAmmo > 0 && mech.twinBazReloadTimer <= 0) {
           if (mech.weapon !== 3) state.quickReturnWeapon = 1;
@@ -12336,6 +13016,13 @@ function pollGamepad(dt) {
         fireBeamFangRush();
       } else if (unit.builtin3?.weapon === 'funnel') {
         fireFunnelSystem();
+      } else if (unit.builtin3?.weapon === 'vulcan') {
+        if (mech.vulcanBurstTimer <= 0 && mech.twinBazReloadTimer <= 0) {
+          fireSpecialWeapon();
+        } else if (mech.vulcanBurstTimer <= 0) {
+          state.waveBannerTimer = 1.1;
+          state.waveBannerText = `${unit.builtin3.short} CD ${mech.twinBazReloadTimer.toFixed(1)}s`;
+        }
       } else if (unit.builtin3) {
         if (mech.specialAmmo > 0 && mech.twinBazReloadTimer <= 0) {
           mech.weapon = 3;

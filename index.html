@@ -726,6 +726,8 @@
       flex: 1 1 auto;
       min-height: 0;
       overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: none;
       touch-action: pan-y;
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
@@ -734,7 +736,9 @@
       align-items: center;
       gap: 10px;
       margin-top: 10px;
+      padding: 6px 0 12px;
     }
+    .pause-menu-list::-webkit-scrollbar { display: none; }
     .pause-menu-list.hidden-group { display: none; }
     .pause-item {
       background: transparent;
@@ -1285,8 +1289,8 @@
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 14px;
       margin: 6px 0 4px;
     }
     .map-card {
@@ -1963,8 +1967,8 @@
         grid-column: 1 / -1;
       }
       #map-overlay .map-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 8px;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 6px;
         margin: 2px 0;
         padding: 2px;
       }
@@ -3211,6 +3215,11 @@
           <div class="map-preview-wrap"><img class="map-preview-img" src="./assets/ui/maps/map_onogoro.webp?v=1.0" alt="於能碁呂島" /></div>
           <div class="map-name" data-i18n="map.onogoro.name">於能碁呂島</div>
           <div class="map-tag">淺海島嶼 · 水中減速</div>
+        </div>
+        <div class="map-card" id="choose-map-metropolis">
+          <div class="map-preview-wrap"><img class="map-preview-img" src="./assets/ui/maps/map_metropolis.webp?v=1.0" alt="港都新都會" /></div>
+          <div class="map-name" data-i18n="map.metropolis.name">港都新都會</div>
+          <div class="map-tag" data-i18n="map.metropolis.tag">現代高樓 · 全面破壞</div>
         </div>
       </div>
       <button id="btn-map-back" class="px-back-btn" data-i18n="map.back">← 返回首頁</button>

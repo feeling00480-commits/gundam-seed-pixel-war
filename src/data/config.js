@@ -98,7 +98,19 @@ export const COASTAL_LIGHTING = {
   exposure: 1.06,
 };
 
-// Multi-Theater Native Pixel Map Architecture (Heliopolis City, Jachin Due, African Desert, Onogoro Island)
+// Daylight Modern Harbor Metropolis (@BeyondTheBoxCN warm golden afternoon sun vs deep cobalt-indigo shadows!)
+export const METROPOLIS_LIGHTING = {
+  name: '港都新都會',
+  bg: [0.11, 0.19, 0.30],
+  sunDir: normalize3([-0.70, -0.34, 0.62]),
+  sunColor: [1.28, 0.98, 0.64],
+  ambColor: [0.34, 0.44, 0.60],
+  shadowTint: [0.58, 0.70, 0.92],
+  vignetteTint: [0.34, 0.42, 0.56],
+  exposure: 1.06,
+};
+
+// Multi-Theater Native Pixel Map Architecture (Heliopolis City, Jachin Due, African Desert, Onogoro Island, Metropolis)
 export const MAP_CONFIGS = {
   ruins: {
     id: 'ruins',
@@ -108,6 +120,7 @@ export const MAP_CONFIGS = {
     hasGrass: true,
     hasBeamSweep: false,
     enemySupport: null,
+    hasDestructibleBuildings: true,
     groundTheme: 0,
   },
   abaoaqu: {
@@ -140,7 +153,20 @@ export const MAP_CONFIGS = {
     hasBeamSweep: false,
     enemySupport: null,
     hasWaterSlow: true,
+    hasDestructibleBuildings: true,
     groundTheme: 2,
+  },
+  metropolis: {
+    id: 'metropolis',
+    spaceMode: false,
+    gravity: 290,
+    hasBuildings: true,
+    hasGrass: true,
+    hasBeamSweep: false,
+    enemySupport: null,
+    isMetropolis: true,
+    hasDestructibleBuildings: true,
+    groundTheme: 3,
   },
 };
 

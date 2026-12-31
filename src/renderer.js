@@ -122,7 +122,8 @@ in vec2 vScreenUv;
 
 uniform sampler2D uMapAlbedo;  // RGB albedo, A = concrete wear / height hint
 uniform sampler2D uMapMasks;   // R = waterMask, G = grassMask, B = waterEdgeFoam, A = roadMask
-uniform int uGroundTheme;      // 0 = ruins, 1 = african_desert, 2 = onogoro
+uniform sampler2D uBldShadowTex; // R8 256x256 real-time projected diagonal building & highway shadow map
+uniform int uGroundTheme;      // 0 = ruins, 1 = african_desert, 2 = onogoro, 3 = metropolis
 uniform float uTime;
 uniform vec2 uCam;
 uniform int uSpaceMode;
@@ -283,9 +284,11 @@ void main() {
     col = mix(col, vec3(0.08, 0.08, 0.095), ditheredScorch * 0.72);
   }
 
-  // Cloud shadow & directional sunlight (softer in African Desert so sand stays luminous & easy on eyes!)
+  // Cloud shadow & directional sunlight (crisp coastal cumulus shadows sweep across Metropolis!)
   float cShad = cloudShadow(wxy, uTime);
-  float sunFactor = (uGroundTheme == 1) ? mix(0.68, 1.0, cShad) : mix(0.36, 1.0, cShad);
+  float sunFactor = (uGroundTheme == 3)
+    ? mix(0.56, 1.0, cShad)
+    : ((uGroundTheme == 1) ? mix(0.68, 1.0, cShad) : mix(0.36, 1.0, cShad));
 
   // Contact / cast shadows from mech, drones, buildings
   float objShadow = 0.0;
@@ -302,7 +305,9 @@ void main() {
     }
   }
   float objShadStep = step(bayer * 0.55 + 0.15, objShadow);
-  sunFactor *= (1.0 - objShadStep * 0.58);
+  float bldCast = texture(uBldShadowTex, vUv).r;
+  float bldShadStep = step(bayer * 0.45 + 0.22, bldCast);
+  sunFactor *= (1.0 - max(objShadStep * 0.58, bldShadStep * 0.64));
 
   // Dynamic point lights (explosions, muzzle flash, thruster glow, missiles)
   vec3 dynLight = vec3(0.0);
@@ -339,15 +344,24 @@ void main() {
       return;
     }
     gl_FragDepth = gl_FragCoord.z;
-    // Deep reflective slate-teal urban puddle reflecting overcast sky & golden sunset horizon
+    // Deep reflective slate-teal urban puddle OR sparkling daytime harbor bay (uGroundTheme == 3)
     vec3 waterCol;
     float micro = fract(sin(dot(floor(wxy * vec2(0.25, 1.0) + vec2(uTime * 1.4, 0.0)), vec2(12.9898, 78.233))) * 43758.5453);
-    float ditherGrad = clamp((vUv.y - 0.32) * 1.5 + (bayer - 0.5) * 0.14, 0.0, 1.0);
-    vec3 skyCold = vec3(0.10, 0.15, 0.20);
-    vec3 skyWarm = vec3(0.24, 0.21, 0.19);
-    waterCol = mix(skyCold, skyWarm, ditherGrad * cShad * 0.85);
-    float glint = step(0.94, micro) * cShad * step(0.35, bayer);
-    waterCol = mix(waterCol, uSunColor * 0.72, glint * 0.55);
+    if (uGroundTheme == 3) {
+      float waveA = sin(wxy.x * 0.055 + wxy.y * 0.045 + uTime * 1.8) * 0.5 + 0.5;
+      float waveB = cos(wxy.x * 0.095 - wxy.y * 0.065 - uTime * 1.4) * 0.5 + 0.5;
+      float wt = clamp(waveA * 0.6 + waveB * 0.4 + (bayer - 0.5) * 0.14, 0.0, 1.0);
+      waterCol = mix(vec3(0.10, 0.34, 0.56), vec3(0.18, 0.48, 0.70), wt * (0.7 + 0.3 * cShad));
+      float glint = step(0.92, micro * 0.7 + wt * 0.35) * cShad;
+      waterCol = mix(waterCol, vec3(0.86, 0.96, 1.0), glint * 0.62);
+    } else {
+      float ditherGrad = clamp((vUv.y - 0.32) * 1.5 + (bayer - 0.5) * 0.14, 0.0, 1.0);
+      vec3 skyCold = vec3(0.10, 0.15, 0.20);
+      vec3 skyWarm = vec3(0.24, 0.21, 0.19);
+      waterCol = mix(skyCold, skyWarm, ditherGrad * cShad * 0.85);
+      float glint = step(0.94, micro) * cShad * step(0.35, bayer);
+      waterCol = mix(waterCol, uSunColor * 0.72, glint * 0.55);
+    }
 
     // Overlapping concentric water ripples from footsteps, QB, missiles, explosions
     float waveSum = 0.0;
@@ -389,20 +403,20 @@ void main() {
 
     // Shoreline white-cyan foam + ripple crests
     float crest = step(bayer * 0.45 + 0.25, waveSum);
-    float foam = (uGroundTheme == 2)
+    float foam = (uGroundTheme == 2 || uGroundTheme == 3)
       ? step(0.35, waterEdge) * (0.68 + 0.32 * step(0.45, sin(wxy.x * 0.08 + wxy.y * 0.06 + uTime * 3.0) * 0.5 + 0.5))
       : step(0.45, waterEdge) * (0.45 + 0.55 * step(0.35, waveSum));
-    vec3 rippleCol = (uGroundTheme == 2)
-      ? vec3(0.80, 0.95, 0.99)
+    vec3 rippleCol = (uGroundTheme == 2 || uGroundTheme == 3)
+      ? vec3(0.84, 0.96, 1.0)
       : mix(vec3(0.56, 0.78, 0.84), vec3(0.95, 0.88, 0.74), cShad * 0.55);
-    waterCol = mix(waterCol, rippleCol, clamp(crest * 0.82 + foam * (uGroundTheme == 2 ? 0.72 : 0.45), 0.0, 0.94));
+    waterCol = mix(waterCol, rippleCol, clamp(crest * 0.82 + foam * ((uGroundTheme == 2 || uGroundTheme == 3) ? 0.74 : 0.45), 0.0, 0.94));
 
     // Dynamic firelight reflection on water (amplified warm honey-gold shimmer!)
     float fireSparkle = 0.7 + 0.55 * step(bayer, 0.45 + micro * 0.4);
     waterCol += compLight * vec3(1.15, 0.92, 0.65) * fireSparkle * 0.95;
 
-    // Darken under cast shadows
-    waterCol *= (1.0 - objShadStep * 0.38);
+    // Darken under cast shadows (soft diagonal building shadows on harbor water!)
+    waterCol *= (1.0 - max(objShadStep * 0.38, bldShadStep * 0.38));
     fragColor = vec4(waterCol, 1.0);
     fragGbuf = vec4(0.5, 0.5, 0.0, 0.0);
   } else {
@@ -481,54 +495,50 @@ void main() {
   vec2 wxy = vWorldXY;
   float bayer = bayer4x4(floor(wxy));
 
-  // 4-octave Gerstner-style swell field + analytical surface normal (dx, dy, 1)
-  vec2 d1 = vec2(0.84, 0.54);
-  vec2 d2 = vec2(-0.56, 0.83);
-  vec2 d3 = vec2(0.32, -0.95);
-  vec2 d4 = vec2(0.95, -0.31);
+  // Calm, serene broad Pacific swells (eliminates noisy oval whitecap blobs across open water!)
+  vec2 d1 = vec2(0.92, 0.39);
+  vec2 d2 = vec2(-0.42, 0.91);
+  vec2 d3 = vec2(0.66, -0.75);
 
-  float p1 = dot(wxy, d1) * 0.052 + uTime * 2.15;
-  float p2 = dot(wxy, d2) * 0.081 + uTime * 2.75;
-  float p3 = dot(wxy, d3) * 0.138 + uTime * 3.55;
-  float p4 = dot(wxy, d4) * 0.245 + uTime * 4.40;
+  float p1 = dot(wxy, d1) * 0.022 + uTime * 1.15;
+  float p2 = dot(wxy, d2) * 0.038 + uTime * 1.45;
+  float p3 = dot(wxy, d3) * 0.068 + uTime * 1.90;
 
-  float h = sin(p1) * 0.42 + sin(p2) * 0.28 + sin(p3) * 0.18 + sin(p4) * 0.12;
-  float c1 = cos(p1) * 0.42 * 0.052;
-  float c2 = cos(p2) * 0.28 * 0.081;
-  float c3 = cos(p3) * 0.18 * 0.138;
-  float c4 = cos(p4) * 0.12 * 0.245;
+  float h = sin(p1) * 0.50 + sin(p2) * 0.32 + sin(p3) * 0.18;
+  float c1 = cos(p1) * 0.50 * 0.022;
+  float c2 = cos(p2) * 0.32 * 0.038;
+  float c3 = cos(p3) * 0.18 * 0.068;
 
-  vec2 grad = d1 * c1 + d2 * c2 + d3 * c3 + d4 * c4;
-  vec3 N = normalize(vec3(-grad.x * 16.0, -grad.y * 16.0, 1.0));
+  vec2 grad = d1 * c1 + d2 * c2 + d3 * c3;
+  vec3 N = normalize(vec3(-grad.x * 5.2, -grad.y * 5.2, 1.0));
   vec3 V = normalize(vec3(0.0, uCosE, uSinE));
   vec3 L = normalize(uSunDir);
 
-  // Fresnel sky reflection + subsurface aqua scatter on wave crests
-  float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8);
-  float crestMask = smoothstep(0.18, 0.88, h * 0.5 + 0.5);
-  float sss = pow(max(0.0, dot(V, -L + N * 0.45)), 2.2) * crestMask;
+  // Subtle Fresnel sky sheen + smooth serene Pacific depth gradient
+  float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.2);
+  float swellMask = smoothstep(0.10, 0.92, h * 0.5 + 0.5);
+  float band = smoothstep(0.56, 0.88, sin(wxy.y * 0.065 + h * 1.2 + uTime * 0.9) * 0.5 + 0.5);
 
-  vec3 deepCobalt = vec3(0.03, 0.19, 0.35);
-  vec3 midTurq = vec3(0.09, 0.44, 0.62);
-  vec3 crestAqua = vec3(0.16, 0.68, 0.74);
-  vec3 skyRefl = vec3(0.58, 0.86, 0.96);
+  vec3 deepCobalt = vec3(0.04, 0.20, 0.38);
+  vec3 midPacific = vec3(0.08, 0.38, 0.56);
+  vec3 shallowAqua = vec3(0.14, 0.54, 0.68);
+  vec3 skyRefl = vec3(0.54, 0.82, 0.94);
 
-  vec3 col = mix(deepCobalt, midTurq, clamp(crestMask * 0.85 + (bayer - 0.5) * 0.12, 0.0, 1.0));
-  col = mix(col, crestAqua, clamp(sss * 0.75 + smoothstep(0.55, 0.95, h) * 0.45, 0.0, 0.85));
-  col = mix(col, skyRefl, clamp(fresnel * 0.68, 0.0, 0.78));
+  vec3 col = mix(deepCobalt, midPacific, clamp(swellMask * 0.80 + (bayer - 0.5) * 0.10, 0.0, 1.0));
+  col = mix(col, shallowAqua, band * 0.32 + smoothstep(0.60, 0.96, h) * 0.22);
+  col = mix(col, skyRefl, clamp(fresnel * 0.42, 0.0, 0.48));
 
-  // Crisp Blinn-Phong dancing sunlit ocean specular glints
+  // Delicate pinpoint sun sparkles (NOT giant distracting globs!)
   vec3 H = normalize(L + V);
-  float specRaw = pow(max(0.0, dot(N, H)), 42.0);
-  float glint = step(bayer * 0.45 + 0.30, specRaw * 1.45);
-  col += mix(uSunColor, vec3(1.0, 0.98, 0.92), 0.55) * glint * 0.62;
+  float specRaw = pow(max(0.0, dot(N, H)), 110.0);
+  float glint = step(bayer * 0.35 + 0.62, specRaw * 1.8);
+  col += mix(uSunColor, vec3(1.0, 0.98, 0.92), 0.55) * glint * 0.45;
 
-  // Whitecap foam on tallest swells + animated shoreline surf along seawall, jetties & reef island
-  float whitecap = step(bayer * 0.5 + 0.42, smoothstep(0.56, 0.96, h + sin(wxy.x * 0.21 + wxy.y * 0.17 + uTime * 2.2) * 0.18));
-  float shoreOsc = 0.58 + 0.42 * sin(wxy.x * 0.075 + wxy.y * 0.055 + uTime * 3.1 + h * 1.8);
+  // Crisp foam ONLY along shorelines (docks, jetties, reef island) and live wake ripples!
+  float shoreOsc = 0.58 + 0.42 * sin(wxy.x * 0.075 + wxy.y * 0.055 + uTime * 2.6 + h * 1.4);
   float shoreFoam = step(0.32, waterEdge) * step(bayer * 0.42 + 0.18, shoreOsc);
 
-  // Live concentric wake ripples from footsteps, plunge splashes, projectiles & explosions
+  // Live concentric wake ripples from footsteps, plunge splashes, projectiles, explosions & warships
   float waveSum = 0.0;
   for (int i = 0; i < ${MAX_RIPPLES}; i++) {
     if (i >= uRippleCount) break;
@@ -539,12 +549,12 @@ void main() {
     if (d2 < maxR * maxR) {
       float dist = sqrt(d2);
       float curR = rp.z * rp.w;
-      float band = abs(dist - curR);
+      float bandR = abs(dist - curR);
       float fade = 1.0 - rp.z;
-      if (band < 2.6 && fade > 0.02) waveSum += (1.0 - band / 2.6) * fade;
+      if (bandR < 2.4 && fade > 0.02) waveSum += (1.0 - bandR / 2.4) * fade;
       float curR2 = max(0.0, (rp.z - 0.18) * rp.w * 0.85);
       float band2 = abs(dist - curR2);
-      if (rp.z > 0.18 && band2 < 1.8) waveSum += (1.0 - band2 / 1.8) * fade * 0.68;
+      if (rp.z > 0.18 && band2 < 1.6) waveSum += (1.0 - band2 / 1.6) * fade * 0.65;
     }
   }
   if (uMechDownwash.w > 0.05) {
@@ -559,7 +569,7 @@ void main() {
   }
   float rippleCrest = step(bayer * 0.45 + 0.24, waveSum);
   vec3 foamCol = vec3(0.84, 0.96, 1.0);
-  col = mix(col, foamCol, clamp(whitecap * 0.55 + shoreFoam * 0.85 + rippleCrest * 0.82, 0.0, 0.95));
+  col = mix(col, foamCol, clamp(shoreFoam * 0.82 + rippleCrest * 0.80, 0.0, 0.94));
 
   // Soft cast shadows on ocean surface
   float objShadow = 0.0;
@@ -586,11 +596,11 @@ void main() {
       dynLight += uLightColInt[i].rgb * (att * att * uLightColInt[i].w);
     }
   }
-  col += softCompressLight(dynLight) * vec3(1.12, 0.94, 0.72) * (0.72 + 0.42 * crestMask);
+  col += softCompressLight(dynLight) * vec3(1.12, 0.94, 0.72) * (0.72 + 0.42 * swellMask);
 
   // Clean quantized pixel ocean palette + translucent alpha so submerged MS legs show underwater!
   col = floor(clamp(col, 0.0, 1.0) * 32.0 + bayer * 0.45) / 32.0;
-  float alpha = clamp(0.62 + fresnel * 0.16 + whitecap * 0.24 + shoreFoam * 0.28 + rippleCrest * 0.28 + glint * 0.22, 0.60, 0.94);
+  float alpha = clamp(0.66 + fresnel * 0.14 + shoreFoam * 0.28 + rippleCrest * 0.28 + glint * 0.18, 0.64, 0.94);
   fragColor = vec4(col, alpha);
 }
 `;
@@ -666,6 +676,8 @@ uniform vec3 uSunColor;
 uniform vec3 uAmbColor;
 uniform vec3 uShadowTint;
 uniform float uHitFlash;
+uniform vec4 uDamageFx;   // x = scorch (0..1), y = meltGlow (0..1), z = crackSeed, w = occCutout (0/1)
+uniform vec4 uPlayerCut;  // xy = player logical screen px (480x270), z = player world Y, w = active (0/1)
 
 uniform int uLightCount;
 uniform vec4 uLightPosRad[${MAX_LIGHTS}];
@@ -677,6 +689,17 @@ layout(location = 1) out vec4 fragGbuf;
 void main() {
   vec2 wpx = floor(vec2(vWorldPos.x, vWorldPos.y - vWorldPos.z * 0.6));
   float bayer = bayer4x4(wpx);
+
+  // Bayer dithered occlusion cutout when a tall building sits in front of the player MS
+  if (uDamageFx.w > 0.5 && uPlayerCut.w > 0.5 && vWorldPos.y > uPlayerCut.z + 6.0) {
+    vec2 cutRel = (gl_FragCoord.xy - uPlayerCut.xy) / vec2(26.0, 34.0);
+    float cutDist = length(cutRel);
+    if (cutDist < 1.0) {
+      float cutStrength = smoothstep(1.0, 0.25, cutDist) * 0.85;
+      if (bayer4x4(gl_FragCoord.xy) < cutStrength) discard;
+    }
+  }
+
   int mat = int(vMatId + 0.5);
 
   // Emissive visors, thruster cores, plasma blades ignore shadow dimming
@@ -747,11 +770,35 @@ void main() {
 
   vec3 col = vColor * (ambient + direct) + uSunColor * spec + rimCol;
   col = mix(col * uShadowTint, col, clamp(cel + 0.28, 0.0, 1.0));
+  if (mat == 4) {
+    // @BeyondTheBoxCN coastal sky-reflecting glass: warm afternoon horizon gold + deep coastal zenith azure!
+    vec3 skyRefl = mix(vec3(0.30, 0.54, 0.80), vec3(0.96, 0.86, 0.70), clamp(0.28 + N.z * 0.42 + fract(vWorldPos.z * 0.045) * 0.25, 0.0, 1.0));
+    float paneVar = fract(sin(dot(floor(vec2(vWorldPos.x * 0.25 + vWorldPos.y * 0.25, vWorldPos.z * 0.25)), vec2(12.9898, 78.233))) * 43758.5453);
+    col = mix(col, skyRefl * (0.68 + 0.42 * paneVar), 0.56) + uSunColor * spec * 0.65;
+  }
   col += vColor * compLight * 1.15 + compLight * (mat == 1 ? 0.35 : 0.16);
 
-  // Subtle dark cavity accent on low AO creases + crisp mechanical bevel highlight
-  if (vAo < 0.50) col *= 0.78;
+  // Subtle dark cavity accent on low AO creases (skip glass so windows never crush black!)
+  if (mat != 4 && vAo < 0.50) col *= 0.78;
   else if (vAo > 0.94 && cel > 0.6) col *= 1.07;
+
+  // Destructible building scorch soot & incandescent beam melt slag
+  if (uDamageFx.x > 0.01 || uDamageFx.y > 0.01) {
+    float fxHash = fract(sin(dot(floor(wpx * 0.5 + uDamageFx.z * 17.3), vec2(12.9898, 78.233))) * 43758.5453);
+    if (uDamageFx.x > 0.01) {
+      float sMask = step(bayer * 0.75 + fxHash * 0.25, uDamageFx.x * 0.92);
+      col = mix(col, col * vec3(0.28, 0.26, 0.25) + vec3(0.03, 0.025, 0.025), sMask * 0.78);
+    }
+    if (uDamageFx.y > 0.01) {
+      float streak = sin(vWorldPos.x * 0.31 + vWorldPos.z * 0.19 + uDamageFx.z * 13.7) * 0.5 + 0.5;
+      float meltVal = (fxHash * 0.55 + streak * 0.45) * uDamageFx.y;
+      float meltMask = step(0.32, meltVal + (bayer - 0.5) * 0.18);
+      float pulse = 0.88 + 0.24 * sin(uTime * 11.0 + uDamageFx.z * 9.0);
+      vec3 slag = vec3(1.55, 0.55, 0.12) * pulse;
+      if (uDamageFx.y > 0.65 && meltVal > 0.58) slag = vec3(1.9, 1.4, 0.75) * pulse;
+      col = mix(col, slag, meltMask * clamp(uDamageFx.y * 1.15, 0.0, 0.95));
+    }
+  }
 
   // White-gold hit flash when enemy/prop takes impact
   col = mix(col, vec3(1.0, 0.94, 0.78), uHitFlash);
@@ -1244,6 +1291,24 @@ void main() {
   if (tc.a < 0.25) discard;
   vec3 emSample = texture(uEmTex, vUv).rgb;
   vec3 N = normalize(vNormal);
+
+  // Mirage Colloid Optical-Camo Stealth: semi-transparent glass interior + crisp shimmering silhouette outline!
+  if (uRigTint.a < -1.5) {
+    vec3 Vst = normalize(vec3(0.0, uCosE, uSinE));
+    vec3 Nst = normalize(vNormal);
+    float rim = 1.0 - abs(dot(Nst, Vst));
+    float scan = 0.5 + 0.5 * sin(vWorldPos.z * 0.9 - uTime * 11.0);
+    float edgeMask = smoothstep(0.36, 0.78, rim);
+    float keepAlpha = mix(0.14, 0.90, edgeMask) + scan * 0.06;
+    if (bayer > keepAlpha) discard;
+    vec3 edgeCol = mix(uRigTint.rgb, vec3(0.92, 0.98, 1.0), edgeMask * 0.65);
+    vec3 bodyCol = mix(tc.rgb * 0.45, uRigTint.rgb, 0.75);
+    vec3 finalSt = mix(bodyCol, edgeCol, edgeMask);
+    if (uHitFlash > 0.01) finalSt = mix(finalSt, vec3(1.0, 0.85, 0.85), uHitFlash);
+    fragColor = vec4(clamp(finalSt, 0.0, 1.0), 1.0);
+    fragGbuf = vec4(Nst.x * 0.5 + 0.5, Nst.y * 0.5 + 0.5, edgeMask > 0.32 ? 0.98 : 0.0, edgeMask > 0.32 ? 0.85 : 0.0);
+    return;
+  }
 
   // Bayer-dithered 3D pixel afterimage dissolve (negative alpha on uRigTint; zero conflict with positive Hangar Rig-Check)
   if (uRigTint.a < -0.01) {
@@ -1885,18 +1950,31 @@ export class PixelRenderer {
     this.groundProg = createProgram(gl, GROUND_VS, GROUND_FS);
     this.groundU = getUniforms(gl, this.groundProg, [
       'uCosE', 'uSinE',
-      'uCam', 'uZoom', 'uRes', 'uMapAlbedo', 'uMapMasks', 'uGroundTheme', 'uTime', 'uSpaceMode', 'uSpaceFlip',
+      'uCam', 'uZoom', 'uRes', 'uMapAlbedo', 'uMapMasks', 'uBldShadowTex', 'uGroundTheme', 'uTime', 'uSpaceMode', 'uSpaceFlip',
       'uSunDir', 'uSunColor', 'uAmbColor', 'uShadowTint',
       'uLightCount', 'uLightPosRad', 'uLightColInt',
       'uRippleCount', 'uRipples', 'uShadowCount', 'uShadows',
       'uScorchCount', 'uScorches', 'uMechDownwash',
     ]);
 
+    // Persistent 256x256 R8 projected diagonal building & highway cast shadow map
+    this.bldShadowSize = 256;
+    this.bldShadowEmpty = new Uint8Array(256 * 256);
+    this.bldShadowTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.bldShadowTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 256, 0, gl.RED, gl.UNSIGNED_BYTE, this.bldShadowEmpty);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
     this.voxelProg = createProgram(gl, VOXEL_VS, VOXEL_FS);
     this.voxelU = getUniforms(gl, this.voxelProg, [
       'uCosE', 'uSinE',
       'uCam', 'uZoom', 'uRes', 'uObjPos', 'uObjRot', 'uVoxelSize', 'uExplode',
       'uTime', 'uSunDir', 'uSunColor', 'uAmbColor', 'uShadowTint', 'uHitFlash',
+      'uDamageFx', 'uPlayerCut',
       'uLightCount', 'uLightPosRad', 'uLightColInt',
     ]);
 
@@ -2082,6 +2160,65 @@ export class PixelRenderer {
     }
     gl.bindVertexArray(null);
     return { vao, count: baked.count, totalVoxels: baked.totalVoxels, scale: baked.scale, bounds: baked.bounds };
+  }
+
+  uploadDynamicVoxelMesh(floatData, count, capacity, scale, bounds) {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.cubeVb);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+
+    const instVb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, instVb);
+    const capFloats = Math.max(count, capacity) * 12;
+    gl.bufferData(gl.ARRAY_BUFFER, capFloats * 4, gl.DYNAMIC_DRAW);
+    if (count > 0) {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, floatData.subarray(0, count * 12));
+    }
+
+    const stride = 12 * 4;
+    for (let i = 0; i < 3; i++) {
+      gl.enableVertexAttribArray(2 + i);
+      gl.vertexAttribPointer(2 + i, 4, gl.FLOAT, false, stride, i * 16);
+      gl.vertexAttribDivisor(2 + i, 1);
+    }
+    gl.bindVertexArray(null);
+    return { vao, instVb, count, capacity: Math.max(count, capacity), scale, bounds, isDynamic: true };
+  }
+
+  updateDynamicVoxelMesh(mesh, floatData, count) {
+    if (!mesh || !mesh.isDynamic || !mesh.instVb) return;
+    const gl = this.gl;
+    const n = Math.min(count, mesh.capacity);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instVb);
+    if (n > 0) {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, floatData.subarray(0, n * 12));
+    }
+    mesh.count = n;
+  }
+
+  disposeVoxelMesh(mesh) {
+    if (!mesh) return;
+    const gl = this.gl;
+    if (mesh.instVb) { gl.deleteBuffer(mesh.instVb); mesh.instVb = null; }
+    if (mesh.vao) { gl.deleteVertexArray(mesh.vao); mesh.vao = null; }
+    mesh.count = 0;
+  }
+
+  updateBuildingShadowMap(uint8Data256x256) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.bldShadowTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RED, gl.UNSIGNED_BYTE, uint8Data256x256);
+  }
+
+  clearBuildingShadowMap() {
+    this.updateBuildingShadowMap(this.bldShadowEmpty);
   }
 
   uploadTriMesh(parsedPart, scale = 1.0) {
@@ -2287,6 +2424,9 @@ export class PixelRenderer {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.mapMasksTex);
       gl.uniform1i(gu.uMapMasks, 1);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.bldShadowTex);
+      gl.uniform1i(gu.uBldShadowTex, 2);
 
       gl.bindVertexArray(this.groundVao);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -2312,6 +2452,9 @@ export class PixelRenderer {
     gl.uniform1i(vu.uLightCount, lightCount);
     gl.uniform4fv(vu.uLightPosRad, this.lightPosRad);
     gl.uniform4fv(vu.uLightColInt, this.lightColInt);
+    const pCut = frame.playerCut;
+    if (pCut) gl.uniform4f(vu.uPlayerCut, pCut[0], pCut[1], pCut[2], pCut[3]);
+    else gl.uniform4f(vu.uPlayerCut, 0, 0, 0, 0);
 
     let hasTriMeshes = false;
     let hasTexMeshes = false;
@@ -2327,6 +2470,9 @@ export class PixelRenderer {
       gl.uniform1f(vu.uVoxelSize, d.voxelSize ?? d.mesh.scale);
       gl.uniform1f(vu.uExplode, d.explode || 0.0);
       gl.uniform1f(vu.uHitFlash, d.hitFlash || 0.0);
+      const dfx = d.damageFx;
+      if (dfx) gl.uniform4f(vu.uDamageFx, dfx[0], dfx[1], dfx[2], dfx[3]);
+      else gl.uniform4f(vu.uDamageFx, 0, 0, 0, 0);
       if (lastVaoA !== d.mesh.vao) {
         gl.bindVertexArray(d.mesh.vao);
         lastVaoA = d.mesh.vao;
